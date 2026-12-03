@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  FlashPulse Drive — Direct Distribution Entitlements (entitlements.plist)
+  Used for notarized DMG / direct macOS builds with Hardened Runtime enabled.
+
+  Why this differs from entitlements.mas.plist (Mac App Store):
+  - App Sandbox (com.apple.security.app-sandbox) is intentionally NOT enabled here.
+    Direct distribution requires unsandboxed access to invoke macOS storage tools
+    (smartctl, diskutil, tmutil, system_profiler, osascript), read IOKit/BSD device
+    nodes, and scan user-permitted volumes via Full Disk Access (FDA).
+  - By contrast, entitlements.mas.plist enables App Sandbox and disables all
+    networking (network.client/server = false) to comply with Mac App Store rules.
+  - Hardened Runtime protections (allow-jit = false, disable-library-validation = false)
+    remain strictly enforced in direct builds.
+-->
+<plist version="1.0">
+<dict>
+    <!-- Allow sending Apple Events to Finder (used for safe Trash deletion and Reveal in Finder) -->
+    <key>com.apple.security.automation.apple-events</key>
+    <true/>
+
+    <!-- User-selected folder/volume read-write access when chosen via native macOS panels -->
+    <key>com.apple.security.files.user-selected.read-write</key>
+    <true/>
+
+    <!-- Read-write access to user Downloads for Hygiene Tools inspection and Trash moves -->
+    <key>com.apple.security.files.downloads.read-write</key>
+    <true/>
+
+    <!-- Mach lookup access to SecurityServer for Keychain API key storage and signed tool checks -->
+    <key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
+    <array>
+        <string>com.apple.SecurityServer</string>
+    </array>
+
+    <!-- Hardened Runtime: keep JIT and unsigned library loading strictly disabled -->
+    <key>com.apple.security.cs.allow-jit</key>
+    <false/>
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <false/>
+
+    <!-- Allow direct IOKit / USB / SD card hardware device inspection -->
+    <key>com.apple.security.device.usb</key>
+    <true/>
+</dict>
+</plist>

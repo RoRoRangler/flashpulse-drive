@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  FlashPulse Drive — Mac App Store Entitlements (entitlements.mas.plist)
+  Used exclusively for sandboxed Mac App Store (MAS) submissions.
+
+  Why this differs from entitlements.plist (Direct Distribution):
+  - Apple requires com.apple.security.app-sandbox = true for all MAS builds.
+  - Because the App Sandbox forbids arbitrary filesystem scanning, Apple Events to
+    Finder, and spawning external CLI binaries (smartctl, tmutil, osascript), MAS
+    builds omit automation.apple-events and mach-lookup exceptions, relying instead
+    on user-selected file grants + app-scoped security bookmarks.
+  - Network client and server entitlements are explicitly false so the MAS build
+    operates in 100% offline local silicon heuristics mode with zero outbound traffic.
+-->
+<plist version="1.0">
+<dict>
+    <!-- Mandatory App Sandboxing for Mac App Store distribution -->
+    <key>com.apple.security.app-sandbox</key>
+    <true/>
+
+    <!-- User-selected file/volume access for sandboxed storage mapping & benchmarking -->
+    <key>com.apple.security.files.user-selected.read-write</key>
+    <true/>
+
+    <!-- App-scoped security bookmarks so user-granted folder access persists across launches -->
+    <key>com.apple.security.files.bookmarks.app-scope</key>
+    <true/>
+
+    <!-- Direct access to USB / External Media / SD Cards permitted under MAS sandbox -->
+    <key>com.apple.security.device.usb</key>
+    <true/>
+
+    <!-- Network Client/Server: explicitly disabled for 100% offline privacy in MAS builds -->
+    <key>com.apple.security.network.client</key>
+    <false/>
+    <key>com.apple.security.network.server</key>
+    <false/>
+</dict>
+</plist>

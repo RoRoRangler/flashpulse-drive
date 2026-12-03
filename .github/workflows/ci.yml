@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  frontend:
+    name: Frontend (Svelte & Vitest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Svelte Type Check
+        run: npm run check
+
+      - name: Run Frontend Tests
+        run: npm test -- --run
+
+      - name: Build Frontend
+        run: npm run build
+
+  rust-core-formal:
+    name: Rust Core & Miri (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust Nightly (for Miri)
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+
+      - name: Setup Rust Stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check Formatting
+        run: cargo +stable fmt --all -- --check
+
+      - name: Clippy Lint Core
+        run: cargo +stable clippy -p flashpulse-core --all-targets -- -D warnings
+
+      - name: Test Core
+        run: cargo +stable test -p flashpulse-core
+
+      - name: Run Miri Memory Safety Checks
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation
+          PROPTEST_CASES: 16
+        run: cargo +nightly miri test -p flashpulse-core
+
+  rust-macos:
+    name: Rust macOS Workspace (macOS Latest)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust Stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Clippy Workspace
+        run: cargo clippy --workspace -- -D warnings
+
+      - name: Test Workspace
+        run: cargo test --workspace

@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    name: Build & Release macOS Universal Binary
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Setup Rust Stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin, aarch64-apple-darwin
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build Tauri App & DMG
+        # Optional Apple Developer ID Signing & Notarization Environment Variables:
+        # Configure repository secrets (APPLE_SIGNING_IDENTITY, APPLE_NOTARY_PROFILE)
+        # and pass them via env when signing releases.
+        run: |
+          ./scripts/build-dmg.sh --skip-verify
+
+      - name: Stage Release Artifacts & SHA-256 Checksums
+        run: |
+          mkdir -p release-artifacts
+          BUNDLE_DIR="target/release/bundle"
+          if [ -d "src-tauri/target/release/bundle" ]; then
+            BUNDLE_DIR="src-tauri/target/release/bundle"
+          fi
+          cp "$BUNDLE_DIR"/dmg/*.dmg release-artifacts/
+          (cd release-artifacts && shasum -a 256 *.dmg > sha256sums.txt && cat sha256sums.txt)
+
+      - name: Create GitHub Release & Upload Artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-artifacts/*.dmg
+            release-artifacts/sha256sums.txt
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>FlashPulse Drive needs access to removable volumes to benchmark read/write speeds, inspect process file locks, clean camera metadata, and verify filesystem integrity.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>FlashPulse Drive needs access to scan and analyze disk storage usage.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>FlashPulse Drive needs access to scan downloads and find old unused files.</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>FlashPulse Drive needs access to scan desktop storage.</string>
+    <key>NSSystemAdministrationUsageDescription</key>
+    <string>FlashPulse Drive requires administrator privileges to inspect deep drive telemetry, SMART status, and TRIM settings.</string>
+</dict>
+</plist>

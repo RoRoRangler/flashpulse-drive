@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>FlashPulse Drive</title>
+    <script>
+      window.addEventListener('error', function(e) {
+        console.error('CRITICAL JS ERROR:', e);
+        var b = document.createElement('div');
+        b.style.cssText = 'position:fixed;inset:0;background:#7f1d1d;color:#fee2e2;padding:24px;font-family:monospace;font-size:14px;white-space:pre-wrap;z-index:9999999;overflow:auto;';
+        b.innerText = 'JS Error:\n' + e.message + '\n' + e.filename + ':' + e.lineno + ':' + e.colno + '\n\n' + (e.error ? e.error.stack : '');
+        document.body.appendChild(b);
+      });
+      window.addEventListener('unhandledrejection', function(e) {
+        console.error('CRITICAL UNHANDLED REJECTION:', e);
+        var b = document.createElement('div');
+        b.style.cssText = 'position:fixed;inset:0;background:#581c87;color:#f3e8ff;padding:24px;font-family:monospace;font-size:14px;white-space:pre-wrap;z-index:9999999;overflow:auto;';
+        b.innerText = 'Unhandled Rejection:\n' + (e.reason ? (e.reason.stack || e.reason) : 'Unknown');
+        document.body.appendChild(b);
+      });
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

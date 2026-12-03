@@ -1,0 +1,48 @@
+# Rust
+target/
+# Note: Cargo.lock is tracked for reproducible desktop app builds.
+
+# Node / npm
+node_modules/
+dist/
+.svelte-kit/
+build/
+
+# macOS
+.DS_Store
+*.DS_Store
+.AppleDouble
+.LSOverride
+Icon
+
+# Tauri
+src-tauri/target/
+src-tauri/WixTools/
+*.app
+*.dmg
+*.pkg
+
+# IDE / editors
+.idea/
+.vscode/settings.json
+*.swp
+*.swo
+.nvim.lua
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Test artifacts
+.strata_bench_tmp
+.flashpulse_bench_tmp
+
+# Logs
+*.log
+npm-debug.log*
+
+# Build artifacts
+dist-ssr/
+*.local
+src-tauri/gen/apple/*.xcodeproj/

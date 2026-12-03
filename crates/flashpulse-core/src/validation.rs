@@ -1,0 +1,532 @@
+//! Pure, zero-OS-side-effect security validators and plist parsers.
+
+use once_cell::sync::Lazy;
+use regex::Regex;
+use std::collections::BTreeSet;
+use std::net::IpAddr;
+
+static BSD_DEVICE_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\A/dev/disk[0-9]+(?:s[0-9]+)?\z").expect("valid BSD device regex"));
+
+static BSD_PARTITION_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\A/dev/disk[0-9]+s[0-9]+\z").expect("valid BSD partition regex"));
+
+static TM_SNAPSHOT_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"\A(?:com\.apple\.TimeMachine\.)?\d{4}-\d{2}-\d{2}-\d{6}(?:\.local)?\z")
+        .expect("valid Time Machine snapshot regex")
+});
+
+/// Validate that a device node strictly matches `\A/dev/disk[0-9]+(?:s[0-9]+)?\z`.
+pub fn validate_bsd_device(dev: &str) -> Result<String, String> {
+    if dev.is_empty() {
+        return Err("Device identifier cannot be empty".to_string());
+    }
+
+    if !BSD_DEVICE_RE.is_match(dev) {
+        return Err(format!(
+            "Security Violation: '{}' does not match strict BSD device pattern ^/dev/disk[0-9]+(s[0-9]+)?$",
+            dev
+        ));
+    }
+
+    Ok(dev.to_string())
+}
+
+/// Validate that a device node is a non-disk0 BSD partition (`\A/dev/disk[0-9]+s[0-9]+\z`).
+/// Explicitly rejects `/dev/disk0`, `/dev/disk0s*` (including leading-zero variants like `disk00s1`),
+/// whole disks, traversal, and metacharacters.
+pub fn validate_bsd_partition(dev: &str) -> Result<String, String> {
+    if dev.is_empty() {
+        return Err("Device partition identifier cannot be empty".to_string());
+    }
+
+    if !BSD_PARTITION_RE.is_match(dev) {
+        return Err(format!(
+            "Security Violation: '{}' does not match strict BSD partition pattern ^/dev/disk[0-9]+s[0-9]+$",
+            dev
+        ));
+    }
+
+    if let Some(rest) = dev.strip_prefix("/dev/disk") {
+        if let Some(s_pos) = rest.find('s') {
+            let disk_num = &rest[..s_pos];
+            if disk_num.bytes().all(|b| b == b'0') {
+                return Err(format!(
+                    "Security Violation: Partition '{}' targets primary internal boot disk0",
+                    dev
+                ));
+            }
+        }
+    }
+
+    Ok(dev.to_string())
+}
+
+/// Sanitize a volume label for FAT/ExFAT filesystem specifications.
+///
+/// Invariant: output length is ALWAYS in `1..=11` and every byte is strictly
+/// ASCII uppercase in `[A-Z0-9_-]`. Empty/all-illegal inputs fall back to `"UNTITLED"`.
+pub fn sanitize_volume_label(label: &str) -> String {
+    let mut out = String::with_capacity(11);
+    for ch in label.trim().chars() {
+        let up = ch.to_ascii_uppercase();
+        if matches!(up, 'A'..='Z' | '0'..='9' | '_' | '-') {
+            out.push(up);
+            if out.len() == 11 {
+                break;
+            }
+        }
+    }
+
+    if out.is_empty() {
+        "UNTITLED".to_string()
+    } else {
+        out
+    }
+}
+
+/// Validate a Time Machine local snapshot identifier against strict date/prefix grammar.
+pub fn validate_tm_snapshot_name(name: &str) -> Result<&str, String> {
+    if !TM_SNAPSHOT_RE.is_match(name) {
+        return Err(format!(
+            "Security Violation: Invalid Time Machine snapshot identifier '{}'",
+            name
+        ));
+    }
+    Ok(name)
+}
+
+/// Validate an API key against header/config/CLI injection characters (`\r`, `\n`, `\0`, `"`)
+/// and reject blank inputs.
+pub fn validate_api_key(key: &str) -> Result<&str, String> {
+    if key.chars().any(|c| matches!(c, '\r' | '\n' | '\0' | '"')) {
+        return Err(
+            "Security Violation: API key contains forbidden control or quote characters"
+                .to_string(),
+        );
+    }
+    let trimmed = key.trim();
+    if trimmed.is_empty() {
+        return Err("API key cannot be blank".to_string());
+    }
+    Ok(trimmed)
+}
+
+fn is_forbidden_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xC0) == 64) // CGNAT 100.64.0.0/10
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped_v4) = v6.to_ipv4_mapped() {
+                return is_forbidden_ip(IpAddr::V4(mapped_v4));
+            }
+            let seg0 = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (seg0 & 0xfe00) == 0xfc00 // fc00::/7 ULA
+                || (seg0 & 0xffc0) == 0xfe80 // fe80::/10 link-local
+        }
+    }
+}
+
+/// Validate a custom BYOK HTTPS endpoint URL (HTTPS-only, no userinfo, no control chars,
+/// and SSRF-hardened against localhost and private/link-local/loopback IPv4/IPv6 ranges).
+pub fn validate_https_endpoint(url: &str) -> Result<String, String> {
+    if url
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '"' | '\''))
+    {
+        return Err("Endpoint URL contains forbidden characters".to_string());
+    }
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err("Endpoint URL cannot be empty".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_whitespace()) {
+        return Err("Endpoint URL must not contain whitespace".to_string());
+    }
+    if !trimmed.starts_with("https://") {
+        return Err("Endpoint URL must start with https://".to_string());
+    }
+
+    let after_scheme = &trimmed["https://".len()..];
+    let authority = after_scheme
+        .split(&['/', '?', '#'][..])
+        .next()
+        .unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err("Endpoint URL must contain a valid HTTPS host without credentials".to_string());
+    }
+
+    let (host_raw, port_opt) = if authority.starts_with('[') {
+        let end_bracket = authority
+            .find(']')
+            .ok_or_else(|| "Malformed IPv6 host in endpoint URL".to_string())?;
+        let after_bracket = &authority[end_bracket + 1..];
+        let port = if after_bracket.is_empty() {
+            None
+        } else if let Some(p) = after_bracket.strip_prefix(':') {
+            Some(p)
+        } else {
+            return Err("Malformed port after IPv6 host in endpoint URL".to_string());
+        };
+        (&authority[..=end_bracket], port)
+    } else if let Some((h, p)) = authority.split_once(':') {
+        (h, Some(p))
+    } else {
+        (authority, None)
+    };
+
+    if let Some(port_str) = port_opt {
+        if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("Malformed port in endpoint URL".to_string());
+        }
+        let port: u16 = port_str
+            .parse()
+            .map_err(|_| "Port out of range in endpoint URL".to_string())?;
+        if port == 0 {
+            return Err("Port 0 is not permitted in endpoint URL".to_string());
+        }
+    }
+
+    if host_raw.is_empty() {
+        return Err("Endpoint URL host cannot be empty".to_string());
+    }
+
+    let host_lower = host_raw.to_ascii_lowercase();
+    let host_norm = host_lower.trim_end_matches('.');
+    if host_norm.is_empty()
+        || host_norm == "localhost"
+        || host_norm.ends_with(".localhost")
+        || host_norm.ends_with(".local")
+        || host_norm == "[::1]"
+        || host_norm == "[::]"
+        || host_norm.starts_with("[fe80:")
+        || host_norm.starts_with("[fc")
+        || host_norm.starts_with("[fd")
+        || host_norm.starts_with("127.")
+        || host_norm == "0.0.0.0"
+        || host_norm.starts_with("169.254.")
+        || host_norm.starts_with("10.")
+        || host_norm.starts_with("192.168.")
+    {
+        return Err(format!(
+            "Security Violation: Endpoint host '{}' is blocked by SSRF protection",
+            host_raw
+        ));
+    }
+
+    let ip_candidate = host_norm.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = ip_candidate.parse::<IpAddr>() {
+        if is_forbidden_ip(ip) {
+            return Err(format!(
+                "Security Violation: Private or loopback IP '{}' is blocked by SSRF protection",
+                host_raw
+            ));
+        }
+    }
+
+    Ok(trimmed.to_string())
+}
+
+/// Clamp and validate ExFAT cluster size in KB (power-of-two in `16..=4096`).
+pub fn validate_cluster_size_kb(kb: u32) -> Result<u32, String> {
+    let clamped = kb.clamp(16, 4096);
+    if !clamped.is_power_of_two() {
+        return Err(format!(
+            "Invalid ExFAT cluster size {} KB: must be a power of two between 16 KB and 4096 KB",
+            kb
+        ));
+    }
+    Ok(clamped)
+}
+
+/// Strip a BSD partition or APFS snapshot suffix (e.g. `"disk0s2"`, `"/dev/disk0s2"`,
+/// or `"disk3s1s1"` -> `"disk0"` / `"disk3"`).
+pub fn strip_partition_to_whole_disk(dev_id: &str) -> String {
+    let trimmed = dev_id.trim().trim_start_matches("/dev/");
+    if let Some(rest) = trimmed.strip_prefix("disk") {
+        if let Some(s_pos) = rest.find('s') {
+            let whole_digits = &rest[..s_pos];
+            let suffix = &rest[s_pos + 1..];
+            let valid_suffix = !suffix.is_empty()
+                && suffix
+                    .split('s')
+                    .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()));
+            if !whole_digits.is_empty()
+                && whole_digits.bytes().all(|b| b.is_ascii_digit())
+                && valid_suffix
+            {
+                return format!("disk{}", whole_digits);
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+/// Extract deduplicated whole-disk identifiers (e.g. `["disk0", "disk3"]`) from a
+/// `diskutil info -plist` dictionary by resolving `ParentWholeDisk`, `DeviceIdentifier`,
+/// and `APFSPhysicalStores`.
+pub fn extract_apfs_backing_whole_disks_from_dict(dict: &plist::Dictionary) -> Vec<String> {
+    let mut disks = BTreeSet::new();
+
+    if let Some(parent) = dict.get("ParentWholeDisk").and_then(|v| v.as_string()) {
+        let whole = strip_partition_to_whole_disk(parent);
+        if !whole.is_empty() {
+            disks.insert(whole);
+        }
+    }
+
+    if let Some(dev_id) = dict.get("DeviceIdentifier").and_then(|v| v.as_string()) {
+        let whole = strip_partition_to_whole_disk(dev_id);
+        if !whole.is_empty() {
+            disks.insert(whole);
+        }
+    }
+
+    if let Some(stores) = dict.get("APFSPhysicalStores").and_then(|v| v.as_array()) {
+        for store in stores {
+            if let Some(store_dict) = store.as_dictionary() {
+                for key in ["APFSPhysicalStore", "DeviceIdentifier"] {
+                    if let Some(id) = store_dict.get(key).and_then(|v| v.as_string()) {
+                        let whole = strip_partition_to_whole_disk(id);
+                        if !whole.is_empty() {
+                            disks.insert(whole);
+                        }
+                    }
+                }
+            } else if let Some(id) = store.as_string() {
+                let whole = strip_partition_to_whole_disk(id);
+                if !whole.is_empty() {
+                    disks.insert(whole);
+                }
+            }
+        }
+    }
+
+    disks.into_iter().collect()
+}
+
+/// Parse raw XML or binary plist bytes from `diskutil info -plist` and resolve all
+/// referenced whole-disk identifiers (`ParentWholeDisk`, `DeviceIdentifier`, and
+/// `APFSPhysicalStores`). Returns an empty `Vec` on malformed or non-dictionary input.
+pub fn extract_apfs_backing_whole_disks(plist_bytes: &[u8]) -> Vec<String> {
+    if plist_bytes.is_empty() {
+        return Vec::new();
+    }
+    let Ok(val) = plist::from_bytes::<plist::Value>(plist_bytes) else {
+        return Vec::new();
+    };
+    let Some(dict) = val.as_dictionary() else {
+        return Vec::new();
+    };
+    extract_apfs_backing_whole_disks_from_dict(dict)
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn proof_validate_cluster_size_kb() {
+        let kb: u32 = kani::any();
+        match validate_cluster_size_kb(kb) {
+            Ok(res) => {
+                assert!((16..=4096).contains(&res));
+                assert!(res.is_power_of_two());
+            }
+            Err(_) => {
+                let clamped = kb.clamp(16, 4096);
+                assert!(!clamped.is_power_of_two());
+            }
+        }
+    }
+
+    #[kani::proof]
+    fn proof_sanitize_volume_label() {
+        let bytes: [u8; 16] = kani::any();
+        // Restrict to valid ASCII/UTF-8 bytes for tractable string construction in CBMC.
+        for b in bytes {
+            kani::assume(b < 128);
+        }
+        if let Ok(s) = std::str::from_utf8(&bytes) {
+            let out = sanitize_volume_label(s);
+            let out_bytes = out.as_bytes();
+            assert!((1..=11).contains(&out_bytes.len()));
+            for &b in out_bytes {
+                assert!(matches!(b, b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-'));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn test_bsd_device_and_partition_validators() {
+        assert_eq!(validate_bsd_device("/dev/disk0"), Ok("/dev/disk0".into()));
+        assert_eq!(
+            validate_bsd_device("/dev/disk4s1"),
+            Ok("/dev/disk4s1".into())
+        );
+        assert!(validate_bsd_device("disk0").is_err());
+        assert!(validate_bsd_device("/dev/disk0; id").is_err());
+        assert!(validate_bsd_device("/dev/disk4/../disk0s2").is_err());
+
+        assert_eq!(
+            validate_bsd_partition("/dev/disk4s1"),
+            Ok("/dev/disk4s1".into())
+        );
+        assert!(validate_bsd_partition("/dev/disk0").is_err());
+        assert!(validate_bsd_partition("/dev/disk0s1").is_err());
+        assert!(validate_bsd_partition("/dev/disk00s1").is_err());
+        assert!(validate_bsd_partition("/dev/disk4").is_err());
+    }
+
+    #[test]
+    fn test_sanitize_volume_label_examples() {
+        assert_eq!(sanitize_volume_label("sony_fx3"), "SONY_FX3");
+        assert_eq!(sanitize_volume_label("CANON RAW 4K"), "CANONRAW4K");
+        assert_eq!(
+            sanitize_volume_label("bad:label*with?illegal/chars"),
+            "BADLABELWIT"
+        );
+        assert_eq!(
+            sanitize_volume_label("VERYLONGLABELTHATEXCEEDS11CHARS"),
+            "VERYLONGLAB"
+        );
+        assert_eq!(sanitize_volume_label(""), "UNTITLED");
+        assert_eq!(sanitize_volume_label("   "), "UNTITLED");
+        assert_eq!(sanitize_volume_label("STEAM-DECK"), "STEAM-DECK");
+    }
+
+    #[test]
+    fn test_tm_snapshot_and_api_key_and_endpoint() {
+        assert!(validate_tm_snapshot_name("com.apple.TimeMachine.2024-11-15-143000").is_ok());
+        assert!(validate_tm_snapshot_name("2024-11-15-143000.local").is_ok());
+        assert!(validate_tm_snapshot_name("../etc/passwd").is_err());
+
+        assert_eq!(validate_api_key("  sk_test_123  "), Ok("sk_test_123"));
+        assert!(validate_api_key("   ").is_err());
+        assert!(validate_api_key("abc\r\n").is_err());
+        assert!(validate_api_key("abc\0").is_err());
+        assert!(validate_api_key("abc\"quote").is_err());
+
+        assert_eq!(
+            validate_https_endpoint("https://api.openai.com/v1/chat/completions"),
+            Ok("https://api.openai.com/v1/chat/completions".to_string())
+        );
+        assert!(validate_https_endpoint("http://api.openai.com").is_err());
+        assert!(validate_https_endpoint("file:///etc/passwd").is_err());
+        assert!(validate_https_endpoint("https://user:pass@api.openai.com").is_err());
+        assert!(validate_https_endpoint("https://localhost/v1").is_err());
+        assert!(validate_https_endpoint("https://127.0.0.1/v1").is_err());
+        assert!(validate_https_endpoint("https://169.254.169.254/latest").is_err());
+        assert!(validate_https_endpoint("https://10.0.0.1/v1").is_err());
+        assert!(validate_https_endpoint("https://192.168.1.1/v1").is_err());
+        assert!(validate_https_endpoint("https://172.16.0.1/v1").is_err());
+        assert!(validate_https_endpoint("https://[::1]/v1").is_err());
+        assert!(validate_https_endpoint("https://[::ffff:127.0.0.1]/v1").is_err());
+    }
+
+    #[test]
+    fn test_cluster_size_validation() {
+        assert_eq!(validate_cluster_size_kb(16), Ok(16));
+        assert_eq!(validate_cluster_size_kb(128), Ok(128));
+        assert_eq!(validate_cluster_size_kb(4096), Ok(4096));
+        assert_eq!(validate_cluster_size_kb(1), Ok(16));
+        assert_eq!(validate_cluster_size_kb(u32::MAX), Ok(4096));
+        assert!(validate_cluster_size_kb(100).is_err());
+    }
+
+    #[test]
+    fn test_extract_apfs_backing_whole_disks() {
+        let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>DeviceIdentifier</key>
+    <string>disk3s1s1</string>
+    <key>ParentWholeDisk</key>
+    <string>disk3</string>
+    <key>APFSPhysicalStores</key>
+    <array>
+        <dict>
+            <key>APFSPhysicalStore</key>
+            <string>disk0s2</string>
+        </dict>
+    </array>
+</dict>
+</plist>"#;
+        let disks = extract_apfs_backing_whole_disks(xml);
+        assert_eq!(disks, vec!["disk0".to_string(), "disk3".to_string()]);
+        assert!(extract_apfs_backing_whole_disks(b"not valid plist").is_empty());
+        assert!(extract_apfs_backing_whole_disks(b"").is_empty());
+    }
+
+    proptest! {
+        #[test]
+        fn prop_sanitize_volume_label_invariant(s in ".*") {
+            let res = sanitize_volume_label(&s);
+            prop_assert!((1..=11).contains(&res.len()));
+            prop_assert!(res.bytes().all(|b| matches!(b, b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-')));
+        }
+
+        #[test]
+        fn prop_validate_bsd_partition_never_accepts_dangerous(s in ".*") {
+            let trimmed_check = s.contains("..") || s.contains(';') || s.contains('\n') || s == "/dev/disk0";
+            if trimmed_check {
+                prop_assert!(validate_bsd_partition(&s).is_err());
+            }
+            if let Ok(valid) = validate_bsd_partition(&s) {
+                prop_assert!(valid.starts_with("/dev/disk"));
+                prop_assert!(valid.contains('s'));
+                prop_assert!(!valid.starts_with("/dev/disk0s"));
+                prop_assert_ne!(valid, "/dev/disk0");
+            }
+        }
+
+        #[test]
+        fn prop_validate_https_endpoint_blocks_ssrf_and_non_https(
+            suffix in "[a-zA-Z0-9./?&=_-]{0,40}"
+        ) {
+            for prefix in [
+                "http://example.com/",
+                "file:///",
+                "https://localhost/",
+                "https://127.0.0.1/",
+                "https://169.254.169.254/",
+                "https://10.1.2.3/",
+                "https://192.168.1.50/",
+            ] {
+                let candidate = format!("{prefix}{suffix}");
+                prop_assert!(validate_https_endpoint(&candidate).is_err());
+            }
+        }
+
+        #[test]
+        fn prop_validate_https_endpoint_arbitrary_never_panics(s in ".*") {
+            let _ = validate_https_endpoint(&s);
+        }
+
+        #[test]
+        fn prop_validate_api_key_rejects_injection(s in ".*") {
+            if s.contains('\r') || s.contains('\n') || s.contains('\0') || s.contains('"') || s.trim().is_empty() {
+                prop_assert!(validate_api_key(&s).is_err());
+            } else {
+                prop_assert!(validate_api_key(&s).is_ok());
+            }
+        }
+    }
+}
