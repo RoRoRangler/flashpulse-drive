@@ -374,6 +374,7 @@
 
   async function refreshFdaStatus() {
     try {
+      if ($capabilities?.is_app_sandboxed !== false) return;
       fdaGranted = await invoke<boolean>("check_full_disk_access");
     } catch {
       fdaGranted = true;
@@ -855,7 +856,8 @@
         <button class="btn-primary" onclick={loadCaches} disabled={loadingCaches}>{loadingCaches ? "Scanning…" : "Scan Caches"}</button>
       </div>
       <div style="margin-bottom: 12px;">
-        <PermissionExplainer
+        {#if $capabilities?.is_app_sandboxed === false}
+<PermissionExplainer
           compact={true}
           permissionName="Full Disk Access (System & App Caches)"
           whyNeeded="macOS protects ~/Library/Caches subdirectories belonging to Safari, Mail, and sandboxed apps behind TCC. Without Full Disk Access, protected cache folders report partial or zero size."
@@ -868,6 +870,7 @@
           systemSettingsPath="System Settings → Privacy & Security → Full Disk Access"
           isGranted={fdaGranted}
         />
+{/if}
       </div>
       {#if volume && volume.mount_point !== "/"}
         <div class="host-notice-box">ℹ️ <strong>System & App Caches</strong> are in <code>~/Library/Caches</code> on <strong>Macintosh HD</strong>. Selected volume: <strong>{volume.name}</strong>.</div>
@@ -915,7 +918,8 @@
         <button class="btn-primary" onclick={loadSnapshots} disabled={loadingSnaps}>{loadingSnaps ? "Loading…" : "Refresh"}</button>
       </div>
       <div style="margin-bottom: 12px;">
-        <PermissionExplainer
+        {#if $capabilities?.is_app_sandboxed === false}
+<PermissionExplainer
           compact={true}
           permissionName="tmutil & Full Disk Access (Local Snapshots)"
           whyNeeded="Listing and deleting local APFS Time Machine snapshots invokes macOS tmutil, which requires Full Disk Access (and may prompt for single-use Administrator confirmation when deleting protected snapshots)."
@@ -927,6 +931,7 @@
           systemSettingsPath="System Settings → Privacy & Security → Full Disk Access"
           isGranted={fdaGranted}
         />
+{/if}
       </div>
       {#if volume && volume.mount_point !== "/"}
         <div class="host-notice-box">ℹ️ <strong>Time Machine APFS Snapshots</strong> are on the local system container (<strong>Macintosh HD</strong>). Selected: <strong>{volume.name}</strong>.</div>

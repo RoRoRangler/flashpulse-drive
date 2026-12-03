@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { capabilities } from "./capabilities";
   import { invoke } from "@tauri-apps/api/core";
   import type { SecurityAuditReport } from "./types";
   import PermissionExplainer from "./ui/PermissionExplainer.svelte";
@@ -19,6 +20,7 @@
 
   async function refreshFda() {
     try {
+      if ($capabilities?.is_app_sandboxed !== false) return;
       fdaGranted = await invoke<boolean>("check_full_disk_access");
     } catch {
       fdaGranted = false;
@@ -27,6 +29,7 @@
 
   async function openFdaSettings() {
     try {
+      if ($capabilities?.is_app_sandboxed !== false) return;
       await invoke("open_full_disk_access_settings");
     } catch (err) {
       console.error("Failed to open FDA settings:", err);
@@ -191,14 +194,15 @@
                   Every permission FlashPulse Drive may request, why it is needed, what capability it unlocks, and how to turn it off anytime.
                 </p>
               </div>
-              <button type="button" class="btn-refresh" onclick={openFdaSettings}>
+              {#if $capabilities?.is_app_sandboxed === false}<button type="button" class="btn-refresh" onclick={openFdaSettings}>
                 <Icon name="external" size={13} />
                 <span>Open System Settings</span>
-              </button>
+              </button>{/if}
             </div>
 
             <div class="permissions-cards-stack">
-              <PermissionExplainer
+              {#if $capabilities?.is_app_sandboxed === false}
+<PermissionExplainer
                 permissionName="Full Disk Access (macOS TCC)"
                 whyNeeded="macOS blocks apps from inspecting ~/Library caches, Mail/Messages attachments, Time Machine local snapshots, and raw internal disk nodes (/dev/disk0) unless Full Disk Access is granted."
                 featuresGained={[
@@ -210,6 +214,7 @@
                 systemSettingsPath="System Settings → Privacy & Security → Full Disk Access"
                 isGranted={fdaGranted}
               />
+{/if}
 
               <PermissionExplainer
                 permissionName="Single-Use Administrator Elevation"

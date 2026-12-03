@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Analyze storage in files or folders you select on a removable volume.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Analyze storage in files or folders you select on Documents.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Analyze storage in files or folders you select on Downloads.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Analyze storage in files or folders you select on Desktop.</string>
+</dict>
+</plist>

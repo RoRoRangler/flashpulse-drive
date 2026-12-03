@@ -32,3 +32,11 @@ Launch offline. Select App Sandbox Storage, tap 1-Click Speed Test and wait for 
 ## Release verification
 
 Build the Mac edition with `npx tauri build --config src-tauri/tauri.mas.conf.json`. Use App Store distribution signing. Inspect the archived binary, provisioning and signed entitlements, verify the public support and privacy anchors, and repeat the reviewer steps on real devices before submission.
+
+## Screenshots and submission readiness
+
+Place the final en-US PNGs under `screenshots/macos/`, `screenshots/iphone/` (6.7-inch), and `screenshots/ipad/` (12.9-inch third generation). Name them in display order, for example `01-overview.png`. Use one to ten images per directory.
+
+Run `node scripts/publish-appstore.mjs --doctor` to check local inputs, registration, distribution signing records and localized version metadata. Set `ASC_SCREENSHOTS_DIR` to check another directory. Run `node scripts/publish-appstore.mjs --upload-screenshots screenshots` after creating the app, target versions and en-US listings. The uploader reserves each asset, sends its parts and verifies Apple's processing state and source checksum. If a previous reservation is incomplete or a filename has changed contents, inspect that asset in App Store Connect before retrying.
+
+Before submission, inspect the packaged macOS Info.plist for the absence of NSSystemAdministrationUsageDescription. Exercise the sandbox menus and permission panels on-device and review the processed screenshots in each listing.

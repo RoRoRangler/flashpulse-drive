@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { capabilities } from "./capabilities";
   import Icon from "./ui/Icon.svelte";
 
   interface Props {
@@ -425,7 +426,7 @@
             <ol><li>Drag FlashPulse Drive into Applications, then open it.</li>
               <li>Choose a drive or SD card in the sidebar.</li>
               <li>Select Start Speed Test, or choose a task on the overview.</li></ol>
-            <p>macOS may request access to removable volumes. Full Disk Access allows scans of protected folders. You can change permissions in System Settings → Privacy &amp; Security.</p>
+            {#if $capabilities?.is_app_sandboxed === false}<p>macOS may request access to removable volumes. Full Disk Access allows scans of protected folders. You can change permissions in System Settings → Privacy &amp; Security.</p>{:else}<p>Select files or folders to grant access.</p>{/if}
             <p>Drive tools work offline. To use a remote advisor, connect your own provider key (BYOK). Its requests appear in the Advisor Telemetry Log.</p>
           </div>
         {:else if activeSection === "security"}
@@ -549,7 +550,7 @@
               <div>
                 <strong style="color: var(--fp-accent-text); font-size: 14px;">Transparent Permissions Policy (Why • Benefit • Revoke)</strong>
                 <p style="font-size: 12.5px; color: var(--fp-text); margin-top: 4px; line-height: 1.5;">
-                  Every permission FlashPulse requests (Full Disk Access, Single-Use Administrator Elevation, Removable Volumes Read/Write, and optional BYOK Keychain/HTTPS) explicitly explains <strong>(1) why we're asking</strong>, <strong>(2) what features you unlock</strong>, and <strong>(3) how to turn it off or revoke it later</strong> in <code>System Settings → Privacy & Security</code> or inside <strong>Security Shield (⌘0) → Permissions & Revoke</strong>.
+                  Review app permissions in Security Shield.
                 </p>
               </div>
             </div>
@@ -698,12 +699,14 @@
               </div>
             </div>
 
-            <div class="qa-block">
+            {#if $capabilities?.is_app_sandboxed === false}<div class="qa-block">
               <div class="qa-q">❓ Why does FlashPulse Drive ask for Full Disk Access?</div>
               <div class="qa-a">
                 macOS restricts apps from seeing inside other applications' caches (like Safari, Mail, and Messages) or reading raw hardware device nodes (<code>/dev/disk0</code>). Full Disk Access allows FlashPulse Drive to calculate complete cache sizes and read accurate SSD health telemetry. (Note: Removable SD cards and external USB drives do not require Full Disk Access!)
               </div>
             </div>
+
+            {/if}
 
             <div class="qa-block">
               <div class="qa-q">❓ Can FlashPulse Drive break my operating system?</div>

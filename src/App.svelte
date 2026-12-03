@@ -153,6 +153,7 @@
   }
 
   async function checkUpdates(interactive: boolean = false) {
+    if ($capabilities?.is_app_sandboxed !== false) return;
     checkingUpdate = true;
     try {
       updateInfo = await invoke<UpdateInfo>("check_for_updates");
@@ -210,7 +211,7 @@
 
   onMount(() => {
     void invoke<import("./lib/types").RuntimeCapabilities>("get_runtime_capabilities")
-      .then(value => capabilities.set(value)).catch(() => capabilities.set(null));
+      .then(value => { capabilities.set(value); if (!value.is_app_sandboxed) void checkUpdates(false); }).catch(() => capabilities.set(null));
     for (const subscription of [
       listen<string>("menu-open-help", event => openHelp(event.payload || "quickstart")),
       listen("menu-open-security", () => { isSecurityAuditOpen = true; }),
@@ -232,7 +233,7 @@
 
     loadVolumes();
     // Silently check for updates on launch
-    checkUpdates(false);
+
 
     // Auto-collapse sidebar on compact displays (< 950px)
     let prevWidth = typeof window !== "undefined" ? window.innerWidth : 1200;
@@ -503,7 +504,7 @@
                       {/if}
                     </div>
                     <span class="vol-item-sub">
-                      {formatBytes(vol.total_space - vol.used_space)} free of {formatBytes(vol.total_space)} · {vol.mount_point}
+                      {formatBytes(vol.total_space - vol.used_space)} free of {formatBytes(vol.total_space)} · {$capabilities?.platform === "ios" || $capabilities?.is_app_sandboxed ? "App Container" : vol.mount_point}
                     </span>
                   </div>
                   {#if selectedVolume?.mount_point === vol.mount_point}
@@ -621,11 +622,12 @@
               <span class="dropdown-icon"><Icon name="shield" size={15} /></span>
               <div class="dropdown-label-group">
                 <span class="dropdown-label">Security & Permissions Audit</span>
-                <span class="dropdown-desc">Full Disk Access, privacy guardrails & revoke steps</span>
+                <span class="dropdown-desc">Privacy controls & revoke steps</span>
               </div>
               <span class="dropdown-shortcut">⌘0</span>
             </button>
-            <button
+            {#if $capabilities?.is_app_sandboxed === false}
+<button
               type="button"
               class="dropdown-item"
               role="menuitem"
@@ -640,6 +642,7 @@
                 <span class="dropdown-badge">New</span>
               {/if}
             </button>
+            {/if}
 
             <div class="dropdown-divider"></div>
             <div class="dropdown-header">Silicon Lab & Heritage (Optional)</div>
@@ -853,6 +856,9 @@
     display: flex;
     flex-direction: column;
     height: 100vh;
+    height: 100dvh;
+    box-sizing: border-box;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
     overflow: hidden;
     position: relative;
     border-radius: 12px;
@@ -1530,7 +1536,7 @@
     background: var(--fp-bg-subtle);
   }
   @media (max-width: 768px) {
-    .app-layout { box-sizing: border-box; max-width: 100vw; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+    .app-layout { max-width: 100vw; }
     .titlebar { overflow-x: auto; padding-left: 8px; }
     .app-layout :global(button) { min-height: 44px; }
     .main-content :global(.sidebar:not(.collapsed)) { position: absolute; inset: 0 auto 0 0; z-index: 8; max-width: 85vw; overflow-y: auto; }

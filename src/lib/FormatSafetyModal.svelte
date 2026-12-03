@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { capabilities } from "./capabilities";
   import { onMount, onDestroy } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -505,7 +506,7 @@
             </div>
           </div>
 
-          {#if !fdaGranted}
+          {#if $capabilities?.is_app_sandboxed === false && !fdaGranted}
             <div class="modal-fda-tip">
               <Icon name="info" size={15} />
               <span><strong>Tip:</strong> Grant Full Disk Access in macOS System Settings for seamless direct format and kernel remount.</span>
@@ -814,7 +815,7 @@
               <ul class="troubleshoot-list">
                 <li><strong>Drive Busy:</strong> Close any open Finder windows, Terminal tabs, or applications accessing files on this drive.</li>
                 <li><strong>Spotlight Indexing:</strong> macOS may be indexing recent files. Wait a few seconds before retrying.</li>
-                <li><strong>Permissions:</strong> Ensure FlashPulse Drive has Full Disk Access granted in <em>System Settings &gt; Privacy &amp; Security</em>.</li>
+                {#if $capabilities?.is_app_sandboxed === false}<li><strong>Permissions:</strong> Ensure FlashPulse Drive has Full Disk Access granted in <em>System Settings &gt; Privacy &amp; Security</em>.</li>{/if}
               </ul>
             </div>
 

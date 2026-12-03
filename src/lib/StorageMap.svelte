@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { capabilities } from "./capabilities";
   import { onMount, onDestroy } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
@@ -951,6 +952,7 @@
 
   async function refreshFdaStatus() {
     try {
+      if ($capabilities?.is_app_sandboxed !== false) return;
       fdaGranted = await invoke<boolean>("check_full_disk_access");
     } catch {
       fdaGranted = true;
@@ -959,6 +961,7 @@
 
   async function openFdaSettings() {
     try {
+      if ($capabilities?.is_app_sandboxed !== false) return;
       await invoke("open_full_disk_access_settings");
     } catch (e) {
       console.error("Open FDA settings error:", e);
@@ -1150,7 +1153,7 @@
   {/if}
 
   <!-- Non-intrusive Full Disk Access explainer when scanning Macintosh HD (/) without FDA -->
-  {#if volume?.mount_point === "/" && !fdaGranted}
+  {#if $capabilities?.is_app_sandboxed === false && volume?.mount_point === "/" && !fdaGranted}
     <div class="fda-map-notice">
       <div class="fda-map-notice-main">
         <PermissionExplainer

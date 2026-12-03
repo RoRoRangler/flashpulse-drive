@@ -27,6 +27,10 @@ mkdir -p "$out"
 rm -rf "$MAS_APP"
 ditto "$APP" "$MAS_APP"
 plist="$MAS_APP/Contents/Info.plist"
+# Tauri can also merge the neighboring Direct edition Info.plist.
+if /usr/libexec/PlistBuddy -c 'Print :NSSystemAdministrationUsageDescription' "$plist" >/dev/null 2>&1; then
+  plutil -remove NSSystemAdministrationUsageDescription "$plist"
+fi
 plutil -replace CFBundleVersion -string "${MAS_BUILD_NUMBER:-1}" "$plist"
 plutil -replace ITSAppUsesNonExemptEncryption -bool false "$plist"
 plutil -replace LSApplicationCategoryType -string public.app-category.utilities "$plist"

@@ -27,7 +27,7 @@
     ],
     "macOS": {
       "entitlements": "entitlements.mas.plist",
-      "infoPlist": "Info.plist",
+      "infoPlist": "Info.mas.plist",
       "minimumSystemVersion": "13.0"
     }
   },

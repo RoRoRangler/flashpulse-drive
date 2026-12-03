@@ -419,6 +419,7 @@
 
   async function checkFda() {
     try {
+      if ($capabilities?.is_app_sandboxed !== false) return;
       fdaGranted = await invoke<boolean>("check_full_disk_access");
     } catch (e) {
       console.error("Check FDA error:", e);
@@ -427,6 +428,7 @@
 
   async function openFdaSettings() {
     try {
+      if ($capabilities?.is_app_sandboxed !== false) return;
       await invoke("open_full_disk_access_settings");
     } catch (e) {
       console.error("Open FDA settings error:", e);
@@ -844,7 +846,7 @@
       <div>
         <div class="title-with-badge">
           <h2 class="lab-title">Cluster Size Optimization Lab</h2>
-          {#if fdaGranted}
+          {#if $capabilities?.is_app_sandboxed === false && fdaGranted}
             <span class="fda-active-badge">🛡️ Full Disk Access Active</span>
           {/if}
         </div>
@@ -864,10 +866,11 @@
   </div>
 
   <!-- Full Disk Access Tip Banner (shown when FDA is not yet enabled) -->
-  {#if $capabilities?.supports_destructive_format && !fdaGranted && !isInternal}
+  {#if $capabilities?.is_app_sandboxed === false && $capabilities?.supports_destructive_format && !fdaGranted && !isInternal}
     <div class="fda-banner">
       <div class="fda-banner-content">
-        <PermissionExplainer
+        {#if $capabilities?.is_app_sandboxed === false}
+<PermissionExplainer
           compact={true}
           permissionName="Full Disk Access (Optional — Unattended Formatting)"
           whyNeeded="macOS requires Full Disk Access so FlashPulse Drive can unmount, reformat, and remount external SD cards and SSDs cleanly without repeated system prompts."
@@ -880,6 +883,7 @@
           systemSettingsPath="System Settings → Privacy & Security → Full Disk Access"
           isGranted={fdaGranted}
         />
+{/if}
       </div>
       <button type="button" class="btn-fda-settings" onclick={openFdaSettings}>
         <Icon name="external" size={13} />
@@ -1047,7 +1051,8 @@
             systemSettingsPath="macOS Admin Dialog (On-Demand)"
             isGranted={false}
           />
-          <PermissionExplainer
+          {#if $capabilities?.is_app_sandboxed === false}
+<PermissionExplainer
             compact={true}
             permissionName="Full Disk Access & Removable Volumes"
             whyNeeded="Allows diskutil unmount and newfs_exfat remount cycles on external SD/USB devices without TCC interruption."
@@ -1059,6 +1064,7 @@
             systemSettingsPath="System Settings → Privacy & Security → Full Disk Access"
             isGranted={fdaGranted}
           />
+{/if}
         </div>
       {/if}
     </div>

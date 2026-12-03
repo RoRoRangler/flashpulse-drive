@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
-import { sign } from 'node:crypto';
+import { createHash, sign } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 
 const bundle = 'app.flashpulse.drive';
@@ -19,11 +19,33 @@ async function main() {
   const [mode, file, ...extra] = process.argv.slice(2);
   const upload = ['--upload-mac', '--upload-ios'].includes(mode);
   requireValue(!extra.length && (upload ? file && fs.statSync(file).isFile() :
-    !file && ['--check','--sync-metadata'].includes(mode)),
-    'Usage: --check | --sync-metadata | --upload-mac <pkg> | --upload-ios <ipa>');
+    mode === '--upload-screenshots' ? !!file : !file && ['--check','--doctor','--sync-metadata'].includes(mode)),
+    'Usage: --doctor | --upload-screenshots <dir> | --check | --sync-metadata | --upload-mac <pkg> | --upload-ios <ipa>');
   const home = os.homedir();
   const fallback = path.join(home, '.claude', '.env');
   const env = {...(fs.existsSync(fallback) ? parseEnv(fs.readFileSync(fallback, 'utf8')) : {}), ...process.env};
+  const doctor = mode === '--doctor';
+  const screenshots = mode === '--upload-screenshots';
+  function report(ok, label) {
+    console.log(ok ? 'PASS' : 'MISSING', label);
+    if (!ok) process.exitCode = 1;
+  }
+  const groups = [];
+  if (doctor || screenshots) {
+    const root = file || env.ASC_SCREENSHOTS_DIR || 'screenshots';
+    for (const [folder, platform, display] of [
+      ['macos','MAC_OS','APP_DESKTOP'], ['iphone','IOS','APP_IPHONE_67'],
+      ['ipad','IOS','APP_IPAD_PRO_3GEN_129']
+    ]) {
+      const dir = path.join(root, folder);
+      const files = fs.existsSync(dir) && fs.statSync(dir).isDirectory()
+        ? fs.readdirSync(dir, {withFileTypes:true}).filter(entry => entry.isFile() && /\.png$/i.test(entry.name))
+          .map(entry => entry.name).sort() : [];
+      groups.push({dir, files, platform, display});
+      if (doctor) report(files.length > 0 && files.length <= 10, dir + ' (1–10 PNGs)');
+    }
+    if (doctor) report(fs.existsSync(new URL('../docs/APP_STORE_SUBMISSION.md',import.meta.url)), 'Submission worksheet');
+  }
   const kid = requireValue(env.ASC_KEY_ID, 'Missing ASC_KEY_ID');
   requireValue(/^[a-z0-9]+$/i.test(kid), 'Invalid ASC_KEY_ID format');
   const iss = requireValue(env.ASC_ISSUER_ID, 'Missing ASC_ISSUER_ID');
@@ -52,6 +74,84 @@ async function main() {
     return rows;
   }
   const [app] = await list('/v1/apps?filter[bundleId]='+bundle);
+  if (doctor) {
+    const [id] = await list('/v1/bundleIds?filter[identifier]='+bundle);
+    report(id, 'Registered bundle '+bundle);
+    report(app, 'App Store Connect app record');
+    const certs = await list('/v1/certificates');
+    const profiles = id ? await list('/v1/bundleIds/'+id.id+'/profiles') : [];
+    for (const [type, legacyCert] of [['MAC_APP_STORE','MAC_APP_DISTRIBUTION'],['IOS_APP_STORE','IOS_DISTRIBUTION']]) {
+      const active = profiles.filter(({attributes:a}) => a.profileType === type &&
+        a.profileState === 'ACTIVE' && Date.parse(a.expirationDate) > Date.now());
+      report(active.length, type+' active profile for bundle');
+      const eligible = certs.filter(({attributes:a}) => [legacyCert,'DISTRIBUTION'].includes(a.certificateType) &&
+        Date.parse(a.expirationDate) > Date.now());
+      let paired = false;
+      for (const profile of active) {
+        const linked = await list('/v1/profiles/'+profile.id+'/certificates');
+        if (linked.some(cert => eligible.some(row => row.id === cert.id))) paired = true;
+      }
+      report(paired, type+' distribution certificate linked to active profile');
+    }
+    if (!app) return;
+  }
+  if (doctor || screenshots) {
+    requireValue(app, 'Create the app record for '+bundle+' in App Store Connect, then retry.');
+    const jobs = [];
+    for (const {dir, files, platform, display} of groups) {
+      const [row] = await list('/v1/apps/'+app.id+'/appStoreVersions?filter[platform]='+platform+'&filter[versionString]='+version);
+      const locales = row ? await list('/v1/appStoreVersions/'+row.id+'/appStoreVersionLocalizations') : [];
+      const locale = locales.find(item => item.attributes.locale === 'en-US');
+      if (doctor) {
+        report(locale?.attributes.description && locale.attributes.supportUrl && locale.attributes.keywords,
+          platform+' '+version+' en-US metadata ('+(row?.attributes.appStoreState || 'missing version')+')');
+        continue;
+      }
+      requireValue(locale, 'Create '+platform+' '+version+' and its en-US localization first.');
+      requireValue(files.length && files.length <= 10, 'Provide 1–10 PNG files in '+dir);
+      for (const name of files) {
+        const bytes = fs.readFileSync(path.join(dir,name));
+        requireValue(bytes.length >= 24 && bytes.subarray(0,8).toString('hex') === '89504e470d0a1a0a', 'Invalid PNG: '+name);
+        jobs.push({locale, display, name, bytes});
+      }
+    }
+    function relationship(type,id) { return {data:{type,id}}; }
+    for (const {locale,display,name,bytes} of jobs) {
+      const sets = await list('/v1/appStoreVersionLocalizations/'+locale.id+'/appScreenshotSets');
+      let set = sets.find(item => item.attributes.screenshotDisplayType === display);
+      if (!set) set = (await request('/v1/appScreenshotSets','POST',{data:{type:'appScreenshotSets',
+        attributes:{screenshotDisplayType:display},relationships:{appStoreVersionLocalization:relationship(locale.type,locale.id)}}})).data;
+      const checksum = createHash('md5').update(bytes).digest('hex');
+      const existing = (await list('/v1/appScreenshotSets/'+set.id+'/appScreenshots')).find(item => item.attributes.fileName === name);
+      if (existing) {
+        requireValue(existing.attributes.sourceFileChecksum === checksum && existing.attributes.assetDeliveryState?.state === 'COMPLETE',
+          'Inspect existing screenshot in App Store Connect before retrying: '+name);
+        continue;
+      }
+      const asset = (await request('/v1/appScreenshots','POST',{data:{type:'appScreenshots',
+        attributes:{fileName:name,fileSize:bytes.length},relationships:{appScreenshotSet:relationship(set.type,set.id)}}})).data;
+      let offset = 0;
+      for (const part of asset.attributes.uploadOperations.sort((a,b)=>a.offset-b.offset)) {
+        requireValue(part.offset === offset && Number.isSafeInteger(part.length) && part.length > 0 &&
+          offset+part.length <= bytes.length && new URL(part.url).protocol === 'https:', 'Invalid screenshot upload operation');
+        const response = await fetch(part.url,{method:part.method,redirect:'error',
+          headers:Object.fromEntries(part.requestHeaders.map(h=>[h.name,h.value])),body:bytes.subarray(offset,offset+part.length)});
+        requireValue(response.ok,'Part upload failed for '+name);
+        offset += part.length;
+      }
+      requireValue(offset === bytes.length,'Incomplete upload for '+name);
+      const endpoint = '/v1/appScreenshots/'+asset.id;
+      let result = (await request(endpoint,'PATCH',{data:{type:asset.type,id:asset.id,attributes:{uploaded:true,sourceFileChecksum:checksum}}})).data;
+      for (let attempt=0; attempt<30 && ['AWAITING_UPLOAD','UPLOAD_COMPLETE'].includes(result.attributes.assetDeliveryState?.state); attempt++) {
+        await new Promise(resolve=>setTimeout(resolve,2000));
+        result = (await request(endpoint)).data;
+      }
+      requireValue(result.attributes.assetDeliveryState?.state === 'COMPLETE' && result.attributes.sourceFileChecksum === checksum,
+        'Check screenshot processing in App Store Connect: '+name);
+      console.log(display,name,'verified');
+    }
+    return;
+  }
   if (mode === '--check') {
     const ids = await list('/v1/bundleIds?filter[identifier]='+bundle);
     console.log('Bundle ID', bundle, ids.length ? '(registered)' : '(absent)', 'App ID', app?.id ?? '(absent)');

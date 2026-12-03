@@ -110,6 +110,7 @@
       scrollContainer.scrollTop = 0;
     }
     try {
+      if ($capabilities?.is_app_sandboxed !== false) return;
       fdaGranted = await invoke<boolean>("check_full_disk_access");
     } catch {
       fdaGranted = true;
@@ -123,6 +124,7 @@
 
   async function openFdaSettings() {
     try {
+      if ($capabilities?.is_app_sandboxed !== false) return;
       await invoke("open_full_disk_access_settings");
     } catch (e) {
       console.error("Open FDA settings error:", e);
@@ -198,13 +200,13 @@
       <div class="quick-hero-top">
         <div>
           <h1 class="quick-hero-heading">1-Click Speed Test</h1>
-          <p class="quick-hero-lead">Test real physical drive speed, check SSD &amp; SD card health, see what's using space, and recover lost files — 100% offline on your Mac.</p>
+          <p class="quick-hero-lead">Test real physical drive speed, check SSD &amp; SD card health, see what's using space, and recover lost files — 100% offline {$capabilities?.platform === "ios" ? "on your iPhone or iPad." : "on your Mac."}</p>
         </div>
         {#if volume}
           <span class="selected-drive-pill">
             <Icon name={volumeIconName(volume.kind)} size={14} />
             <strong>{volume.name}</strong>
-            <small>{volume.mount_point}</small>
+            <small>{$capabilities?.platform === "ios" || $capabilities?.is_app_sandboxed ? "App Sandbox • Offline Storage" : volume.mount_point}</small>
           </span>
         {/if}
       </div>
@@ -312,7 +314,7 @@
           <div class="external-title-meta">
             <h1 class="external-hero-title">{volume.name}</h1>
             <p class="external-hero-sub">
-              Path: <code>{volume.mount_point}</code> &bull; Total: <strong>{formatBytes(volume.total_space)}</strong> &bull; Free: <span class="text-emerald">{formatBytes(volume.available_space)}</span>
+              Path: <code>{$capabilities?.platform === "ios" || $capabilities?.is_app_sandboxed ? "App Sandbox • Offline Storage" : volume.mount_point}</code> &bull; Total: <strong>{formatBytes(volume.total_space)}</strong> &bull; Free: <span class="text-emerald">{formatBytes(volume.available_space)}</span>
             </p>
           </div>
         </div>
@@ -425,12 +427,12 @@
             <Icon name="bolt" size={12} />
             <span>Direct-I/O Engine (F_NOCACHE)</span>
           </span>
-          {#if $capabilities?.supports_raw_smart && !fdaGranted}
+          {#if $capabilities?.is_app_sandboxed === false && $capabilities?.supports_raw_smart && !fdaGranted}
             <button type="button" class="fda-chip fda-warning" onclick={openFdaSettings} title="Click to open macOS System Settings">
               <Icon name="warning" size={12} />
               <span>Full Disk Access Recommended ➔</span>
             </button>
-          {:else}
+          {:else if $capabilities?.is_app_sandboxed === false && fdaGranted}
             <span class="fda-chip fda-ok">
               <Icon name="shield" size={12} />
               <span>Full Disk Access Active</span>
@@ -490,7 +492,7 @@
   {/if}
 
   <!-- FTUE Onboarding Hints when no external drive is connected or Full Disk Access is limited -->
-  {#if $capabilities?.supports_raw_smart && (externalCount === 0 || !fdaGranted)}
+  {#if $capabilities?.is_app_sandboxed === false && $capabilities?.supports_raw_smart && (externalCount === 0 || !fdaGranted)}
     <section class="ftue-hints-grid">
       {#if externalCount === 0}
         <div class="ftue-hint-card">
@@ -505,7 +507,7 @@
           </div>
         </div>
       {/if}
-      {#if $capabilities?.supports_raw_smart && !fdaGranted}
+      {#if $capabilities?.is_app_sandboxed === false && $capabilities?.supports_raw_smart && !fdaGranted}
         <div class="ftue-hint-perm">
           <PermissionExplainer
             compact={true}
@@ -544,7 +546,7 @@
               {/if}
             </div>
             <p class="drive-paths">
-              <span>Mount: <code>{volume.mount_point}</code></span>
+              <span>Mount: <code>{$capabilities?.platform === "ios" || $capabilities?.is_app_sandboxed ? "App Sandbox • Offline Storage" : volume.mount_point}</code></span>
               {#if volume.device_name}
                 <span>Device: <code>{volume.device_name}</code></span>
               {/if}
@@ -901,6 +903,10 @@
     max-width: 680px;
   }
   .selected-drive-pill {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow: hidden;
     display: inline-flex;
     align-items: center;
     gap: 7px;
@@ -910,6 +916,13 @@
     border: 1px solid var(--fp-border);
     color: var(--fp-text-primary);
     font-size: 12.5px;
+  }
+  .selected-drive-pill strong,
+  .selected-drive-pill small {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .selected-drive-pill small {
     color: var(--fp-text-muted);

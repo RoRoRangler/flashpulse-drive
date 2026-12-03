@@ -1,0 +1,14 @@
+{
+  "identifier": "app.flashpulse.drive",
+  "app": {
+    "macOSPrivateApi": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "FlashPulse Drive",
+        "transparent": false,
+        "decorations": true
+      }
+    ]
+  }
+}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { editionBadge } from "./capabilities";
+  import { capabilities, editionBadge } from "./capabilities";
   import { invoke } from "@tauri-apps/api/core";
   import type { Volume, ProcessLockInfo } from "./types";
   import { formatBytes } from "./types";
@@ -141,7 +141,7 @@
             type="button"
             class="volume-select-btn"
             onclick={() => selectedVolume = vol}
-            title={collapsed ? `${vol.name} — ${formatBytes(vol.used_space)} / ${formatBytes(vol.total_space)} (${vol.mount_point})` : vol.name}
+            title={collapsed ? `${vol.name} — ${formatBytes(vol.used_space)} / ${formatBytes(vol.total_space)} (${$capabilities?.platform === "ios" || $capabilities?.is_app_sandboxed ? "App Container" : vol.mount_point})` : vol.name}
           >
             <div class="vol-icon">
               <Icon name={volumeIconName(vol)} size={17} />
@@ -156,7 +156,7 @@
                     </span>
                   {/if}
                 </div>
-                <div class="vol-mount">{vol.mount_point}</div>
+                <div class="vol-mount">{$capabilities?.platform === "ios" || $capabilities?.is_app_sandboxed ? "App Container" : vol.mount_point}</div>
                 <div class="usage-bar-bg">
                   <div
                     class="usage-bar-fill"
