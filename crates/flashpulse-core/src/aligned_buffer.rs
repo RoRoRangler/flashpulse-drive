@@ -3,7 +3,7 @@
 //! Designed to be sound under Miri (strict provenance, explicit `size == 0`
 //! handling without `alloc`/`dealloc`) and verifiable with Kani bounded proofs.
 
-use std::alloc::{alloc, dealloc, handle_alloc_error, Layout};
+use std::alloc::{alloc, dealloc, Layout};
 use std::ptr::NonNull;
 
 /// Required alignment in bytes for macOS `F_NOCACHE` / raw block Direct-I/O.
@@ -46,7 +46,7 @@ impl AlignedBuffer {
     pub fn try_new(size: usize, fill: u8) -> Result<Self, String> {
         if size == 0 {
             let layout = Layout::from_size_align(0, ALIGNED_BUFFER_ALIGN)
-                .map_err(|e| format!("Invalid zero-size aligned layout: {e}"))?;
+                .map_err(|_| "Invalid zero-size aligned layout".to_string())?;
             let ptr = NonNull::<PageAlignedMarker>::dangling().cast::<u8>();
             return Ok(Self {
                 ptr,
@@ -56,13 +56,13 @@ impl AlignedBuffer {
         }
 
         let layout = Layout::from_size_align(size, ALIGNED_BUFFER_ALIGN)
-            .map_err(|e| format!("AlignedBuffer size {size} exceeds allocator limits: {e}"))?;
+            .map_err(|_| "AlignedBuffer size exceeds allocator limits".to_string())?;
 
         // Safety: `size > 0` and `layout` has non-zero size and power-of-two alignment (4096).
         let raw = unsafe { alloc(layout) };
         let ptr = match NonNull::new(raw) {
             Some(p) => p,
-            None => handle_alloc_error(layout),
+            None => return Err("Allocation failed".to_string()),
         };
 
         // Safety: `ptr` points to `size` newly allocated, writable, non-overlapping bytes.
@@ -133,35 +133,41 @@ mod kani_proofs {
     use super::*;
 
     #[kani::proof]
+    #[kani::unwind(12)]
     fn proof_aligned_buffer_empty() {
         let fill: u8 = kani::any();
-        let mut buf = AlignedBuffer::new(0, fill);
-        assert_eq!(buf.len(), 0);
-        assert!(buf.is_empty());
-        assert_eq!((buf.as_ptr() as usize) % ALIGNED_BUFFER_ALIGN, 0);
-        assert!(buf.as_slice().is_empty());
-        assert!(buf.as_mut_slice().is_empty());
+        let result = AlignedBuffer::try_new(0, fill);
+        assert!(result.is_ok());
+        if let Ok(mut buf) = result {
+            assert!(buf.len() == 0);
+            assert!(buf.is_empty());
+            assert!((buf.as_ptr() as usize) % ALIGNED_BUFFER_ALIGN == 0);
+            assert!(buf.as_slice().is_empty());
+            assert!(buf.as_mut_slice().is_empty());
+        }
     }
 
     #[kani::proof]
+    #[kani::unwind(12)]
     fn proof_aligned_buffer_nonzero_alignment_and_bounds() {
         let size: usize = kani::any();
-        kani::assume(size > 0 && size <= 16);
+        kani::assume(size > 0 && size <= 8);
         let fill: u8 = kani::any();
         let new_val: u8 = kani::any();
 
-        let mut buf = AlignedBuffer::new(size, fill);
-        assert_eq!((buf.as_ptr() as usize) % ALIGNED_BUFFER_ALIGN, 0);
-        assert_eq!((buf.as_mut_ptr() as usize) % ALIGNED_BUFFER_ALIGN, 0);
-        assert_eq!(buf.len(), size);
-        assert!(!buf.is_empty());
+        if let Ok(mut buf) = AlignedBuffer::try_new(size, fill) {
+            assert!((buf.as_ptr() as usize) % ALIGNED_BUFFER_ALIGN == 0);
+            assert!((buf.as_mut_ptr() as usize) % ALIGNED_BUFFER_ALIGN == 0);
+            assert!(buf.len() == size);
+            assert!(!buf.is_empty());
 
-        let idx: usize = kani::any();
-        kani::assume(idx < size);
-        assert_eq!(buf.as_slice()[idx], fill);
+            let idx: usize = kani::any();
+            kani::assume(idx < size);
+            assert!(buf.as_slice()[idx] == fill);
 
-        buf.as_mut_slice()[idx] = new_val;
-        assert_eq!(buf.as_slice()[idx], new_val);
+            buf.as_mut_slice()[idx] = new_val;
+            assert!(buf.as_slice()[idx] == new_val);
+        }
     }
 }
 

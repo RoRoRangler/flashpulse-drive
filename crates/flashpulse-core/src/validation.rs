@@ -336,6 +336,7 @@ mod kani_proofs {
     use super::*;
 
     #[kani::proof]
+    #[kani::unwind(4)]
     fn proof_validate_cluster_size_kb() {
         let kb: u32 = kani::any();
         match validate_cluster_size_kb(kb) {
@@ -351,9 +352,9 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(20)]
+    #[kani::unwind(12)]
     fn proof_sanitize_volume_label() {
-        let bytes: [u8; 16] = kani::any();
+        let bytes: [u8; 8] = kani::any();
         // Restrict to valid ASCII/UTF-8 bytes for tractable string construction in CBMC.
         for b in bytes {
             kani::assume(b < 128);

@@ -83,6 +83,7 @@ jobs:
         run: cargo test --workspace
 
   rust-core-kani:
+    timeout-minutes: 15
     name: Rust Core & Kani (Ubuntu)
     runs-on: ubuntu-latest
     steps:
@@ -91,4 +92,4 @@ jobs:
         with:
           kani-version: '0.68.0'
           working-directory: '.'
-          args: '-p flashpulse-core'
+          args: '-p flashpulse-core --output-format=terse'

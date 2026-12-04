@@ -276,6 +276,7 @@ mod tests {
 
 #[cfg(kani)]
 #[kani::proof]
+#[kani::unwind(4)]
 fn worker_lifecycle_transitions() {
     let last: u64 = kani::any();
     let active: bool = kani::any();
@@ -286,19 +287,19 @@ fn worker_lifecycle_transitions() {
     match state.start() {
         Ok(id) => {
             assert!(id > last);
-            assert_eq!(state.stop_requested_for(), Some(id));
+            assert!(state.stop_requested_for() == Some(id));
             let stale: u64 = kani::any();
             kani::assume(stale < id);
             assert!(!state.finish(stale));
-            assert_eq!(state.stop_requested_for(), Some(id));
+            assert!(state.stop_requested_for() == Some(id));
             assert!(state.finish(id));
-            assert_eq!(state.stop_requested_for(), None);
-            assert_eq!(state.start().ok(), id.checked_add(1));
+            assert!(state.stop_requested_for() == None);
+            assert!(state.start().ok() == id.checked_add(1));
         }
         Err(_) => {
-            assert_eq!(last, u64::MAX);
-            assert_eq!(state.is_active, active);
-            assert_eq!(state.active_run_id, last);
+            assert!(last == u64::MAX);
+            assert!(state.is_active == active);
+            assert!(state.active_run_id == last);
         }
     }
 }

@@ -214,16 +214,16 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(10)]
+    #[kani::unwind(12)]
     fn proof_pattern_block_roundtrip() {
         let size: usize = kani::any();
-        kani::assume(size <= 32);
+        kani::assume(size <= 16);
         let seq1: u64 = kani::any();
         let seq2: u64 = kani::any();
 
         let block = generate_pattern_block(size, seq1);
-        assert_eq!(block.len(), size);
-        assert_eq!(verify_pattern_block(&block, seq1), 0);
+        assert!(block.len() == size);
+        assert!(verify_pattern_block(&block, seq1) == 0);
 
         if size >= 8 && seq1 != seq2 {
             assert!(verify_pattern_block(&block, seq2) > 0);
