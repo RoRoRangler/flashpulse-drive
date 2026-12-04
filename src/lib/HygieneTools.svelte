@@ -1035,7 +1035,7 @@
               <div class="banner-stat"><span class="stat-label">Files Removed</span><span class="banner-val" style="color:var(--fp-green);">{ghostResult.files_removed}</span></div>
               <div class="banner-stat"><span class="stat-label">Space Recovered</span><span class="banner-val">{formatBytes(ghostResult.bytes_freed)}</span></div>
             </div>
-            <div style="font-size:13px;color:var(--fp-green);margin-top:8px;">{ghostResult.files_removed === 0 ? "✓ Drive is completely clean of macOS ghost files! Cameras & drones will read media cleanly." : `✓ Successfully purged ${ghostResult.files_removed} macOS metadata files. Safe for camera insertion.`}</div>
+            <div style="font-size:13px;color:var(--fp-green);margin-top:8px;">{ghostResult.files_removed} files and {ghostResult.directories_removed} directories removed. {ghostResult.failed_removals} removals failed.</div>
             {#if ghostResult.cleaned_paths.length > 0}
               <div style="margin-top:12px;font-size:11px;color:var(--fp-text-muted);">Sample purged paths: <ul style="margin:4px 0 0 16px;font-family:monospace;">{#each ghostResult.cleaned_paths.slice(0,10) as p}<li>{p}</li>{/each}</ul></div>
             {/if}

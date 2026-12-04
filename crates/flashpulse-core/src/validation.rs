@@ -351,6 +351,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
+    #[kani::unwind(20)]
     fn proof_sanitize_volume_label() {
         let bytes: [u8; 16] = kani::any();
         // Restrict to valid ASCII/UTF-8 bytes for tractable string construction in CBMC.

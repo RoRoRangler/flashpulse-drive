@@ -7,59 +7,73 @@ use std::sync::{Arc, Mutex};
 #[derive(Debug, Default)]
 struct WorkerState {
     active_run_id: u64,
-    next_run_id: u64,
-    active_token: Option<Arc<AtomicBool>>,
     is_active: bool,
+}
+
+impl WorkerState {
+    fn start(&mut self) -> Result<u64, &'static str> {
+        let id = self
+            .active_run_id
+            .checked_add(1)
+            .ok_or("Worker run IDs exhausted")?;
+        self.active_run_id = id;
+        self.is_active = true;
+        Ok(id)
+    }
+
+    fn stop_requested_for(&self) -> Option<u64> {
+        self.is_active.then_some(self.active_run_id)
+    }
+
+    fn finish(&mut self, id: u64) -> bool {
+        if self.stop_requested_for() != Some(id) {
+            return false;
+        }
+        self.is_active = false;
+        true
+    }
+}
+
+#[derive(Debug, Default)]
+struct WorkerSlot {
+    lifecycle: WorkerState,
+    active_token: Option<Arc<AtomicBool>>,
 }
 
 /// Thread-safe single-writer worker coordinator preventing stale background runs
 /// from cancelling or clearing the active state of a newer run.
 #[derive(Debug, Default)]
 pub struct WorkerCoordinator {
-    state: Mutex<WorkerState>,
+    state: Mutex<WorkerSlot>,
 }
 
 impl WorkerCoordinator {
     /// Create an idle `WorkerCoordinator`.
     pub fn new() -> Self {
-        Self {
-            state: Mutex::new(WorkerState {
-                active_run_id: 0,
-                next_run_id: 1,
-                active_token: None,
-                is_active: false,
-            }),
-        }
+        Self::default()
     }
 
     /// Atomically cancel any previous run's token, allocate a strictly newer `run_id`,
     /// mark the coordinator active, and return `(run_id, cancel_token)`.
-    pub fn start_run(&self) -> (u64, Arc<AtomicBool>) {
+    pub fn start_run(&self) -> Result<(u64, Arc<AtomicBool>), &'static str> {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
 
+        let run_id = guard.lifecycle.start()?;
         if let Some(prev_token) = guard.active_token.take() {
             prev_token.store(true, Ordering::SeqCst);
         }
 
-        let run_id = if guard.next_run_id == 0 {
-            1
-        } else {
-            guard.next_run_id
-        };
-        guard.next_run_id = run_id.saturating_add(1);
-
         let token = Arc::new(AtomicBool::new(false));
-        guard.active_run_id = run_id;
         guard.active_token = Some(Arc::clone(&token));
-        guard.is_active = true;
 
-        (run_id, token)
+        Ok((run_id, token))
     }
 
     /// Signal the currently active run (if any) to stop by setting its cancel token.
     pub fn request_stop(&self) {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(ref token) = guard.active_token {
+        if let (Some(_), Some(token)) = (guard.lifecycle.stop_requested_for(), &guard.active_token)
+        {
             token.store(true, Ordering::SeqCst);
         }
     }
@@ -71,8 +85,7 @@ impl WorkerCoordinator {
     /// is stale (a newer run has already superseded it or no run is active).
     pub fn finish_run(&self, run_id: u64) -> bool {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.is_active && guard.active_run_id == run_id {
-            guard.is_active = false;
+        if guard.lifecycle.finish(run_id) {
             guard.active_token = None;
             true
         } else {
@@ -83,19 +96,19 @@ impl WorkerCoordinator {
     /// Return `true` iff a run is currently active and its ID equals `run_id`.
     pub fn is_current(&self, run_id: u64) -> bool {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.is_active && guard.active_run_id == run_id
+        guard.lifecycle.is_active && guard.lifecycle.active_run_id == run_id
     }
 
     /// Return `true` if any run is currently marked active.
     pub fn is_active(&self) -> bool {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.is_active
+        guard.lifecycle.is_active
     }
 
     /// Return the most recently assigned `run_id` (`0` if never started).
     pub fn active_run_id(&self) -> u64 {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.active_run_id
+        guard.lifecycle.active_run_id
     }
 }
 
@@ -130,19 +143,32 @@ mod tests {
     use std::sync::Barrier;
 
     #[test]
+    fn exhausted_start_preserves_last_worker() {
+        let coord = WorkerCoordinator::new();
+        coord.state.lock().unwrap().lifecycle.active_run_id = u64::MAX - 1;
+        let (id, token) = coord.start_run().unwrap();
+        assert_eq!(id, u64::MAX);
+        assert!(coord.start_run().is_err());
+        assert!(!token.load(Ordering::SeqCst));
+        assert!(coord.finish_run(id));
+        assert!(coord.start_run().is_err());
+        assert!(!coord.is_active());
+    }
+
+    #[test]
     fn test_worker_coordinator_single_writer_transitions() {
         let coord = WorkerCoordinator::new();
         assert!(!coord.is_active());
         assert_eq!(coord.active_run_id(), 0);
 
-        let (r1, tok1) = coord.start_run();
+        let (r1, tok1) = coord.start_run().expect("available run ID");
         assert_eq!(r1, 1);
         assert!(coord.is_active());
         assert!(coord.is_current(r1));
         assert!(!tok1.load(Ordering::SeqCst));
 
         // Starting r2 automatically cancels r1
-        let (r2, tok2) = coord.start_run();
+        let (r2, tok2) = coord.start_run().expect("available run ID");
         assert_eq!(r2, 2);
         assert!(tok1.load(Ordering::SeqCst));
         assert!(!tok2.load(Ordering::SeqCst));
@@ -176,7 +202,7 @@ mod tests {
             let b1_a = Arc::clone(&b_started_1);
             let b1_b = Arc::clone(&b_started_2);
             let t1 = std::thread::spawn(move || {
-                let (r1, tok1) = c1.start_run();
+                let (r1, tok1) = c1.start_run().expect("available run ID");
                 b1_a.wait();
                 // Wait until thread 2 has started run 2
                 b1_b.wait();
@@ -192,7 +218,7 @@ mod tests {
 
             let c2 = Arc::clone(&coord);
             let t2 = std::thread::spawn(move || {
-                let (r2, tok2) = c2.start_run();
+                let (r2, tok2) = c2.start_run().expect("available run ID");
                 b_started_2.wait();
                 (r2, tok2)
             });
@@ -244,6 +270,35 @@ mod tests {
             } else {
                 prop_assert_eq!(a_hi, ThermalAction::Normal);
             }
+        }
+    }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn worker_lifecycle_transitions() {
+    let last: u64 = kani::any();
+    let active: bool = kani::any();
+    let mut state = WorkerState {
+        active_run_id: last,
+        is_active: active,
+    };
+    match state.start() {
+        Ok(id) => {
+            assert!(id > last);
+            assert_eq!(state.stop_requested_for(), Some(id));
+            let stale: u64 = kani::any();
+            kani::assume(stale < id);
+            assert!(!state.finish(stale));
+            assert_eq!(state.stop_requested_for(), Some(id));
+            assert!(state.finish(id));
+            assert_eq!(state.stop_requested_for(), None);
+            assert_eq!(state.start().ok(), id.checked_add(1));
+        }
+        Err(_) => {
+            assert_eq!(last, u64::MAX);
+            assert_eq!(state.is_active, active);
+            assert_eq!(state.active_run_id, last);
         }
     }
 }

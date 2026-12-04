@@ -75,6 +75,13 @@ pub async fn run_benchmark(mount_point: String) -> Result<BenchmarkResult, Strin
         .map_err(|e| e.to_string())
 }
 
+pub(super) const BYTES_PER_MB: f64 = 1_000_000.0;
+
+#[test]
+fn decimal_megabytes() {
+    assert_eq!(2_500_000.0 / BYTES_PER_MB, 2.5);
+}
+
 /// RAII Drop guard to ensure temporary benchmark files are deleted on return, error, or panic
 struct FileCleanupGuard(std::path::PathBuf);
 impl Drop for FileCleanupGuard {
@@ -268,7 +275,8 @@ fn benchmark_volume(mount_point: &str) -> anyhow::Result<BenchmarkResult> {
             p_written += n;
         }
         write_file.sync_all()?;
-        let probe_mb_s = (probe_bytes as f64 / 1e6) / t_probe.elapsed().as_secs_f64().max(0.0001);
+        let probe_mb_s =
+            (probe_bytes as f64 / BYTES_PER_MB) / t_probe.elapsed().as_secs_f64().max(0.0001);
         write_file.seek(SeekFrom::Start(0))?;
         write_file.set_len(0)?;
 
@@ -317,7 +325,7 @@ fn benchmark_volume(mount_point: &str) -> anyhow::Result<BenchmarkResult> {
     }
     let write_secs = write_start.elapsed().as_secs_f64().max(0.0001);
     drop(write_file);
-    let write_mb_s = (test_size as f64 / 1e6) / write_secs;
+    let write_mb_s = (test_size as f64 / BYTES_PER_MB) / write_secs;
 
     // Sequential READ benchmark (fresh FD + F_NOCACHE DMA)
     let read_buf = &mut pool[0];
@@ -337,7 +345,7 @@ fn benchmark_volume(mount_point: &str) -> anyhow::Result<BenchmarkResult> {
     }
     let read_secs = read_start.elapsed().as_secs_f64().max(0.0001);
     drop(file);
-    let read_mb_s = (test_size as f64 / 1e6) / read_secs;
+    let read_mb_s = (test_size as f64 / BYTES_PER_MB) / read_secs;
 
     let total_secs = write_secs + read_secs;
     Ok(BenchmarkResult {
@@ -520,7 +528,7 @@ fn benchmark_multi_size(mount_point: &str, profile: &str) -> anyhow::Result<Benc
         }
         let write_secs = write_start.elapsed().as_secs_f64().max(0.0001);
         drop(write_file);
-        let write_mb_s = (total_size as f64 / 1e6) / write_secs;
+        let write_mb_s = (total_size as f64 / BYTES_PER_MB) / write_secs;
         let write_iops = if chunk_size <= 64 * 1024 {
             Some(num_chunks as f64 / write_secs)
         } else {
@@ -540,7 +548,7 @@ fn benchmark_multi_size(mount_point: &str, profile: &str) -> anyhow::Result<Benc
         }
         let read_secs = read_start.elapsed().as_secs_f64().max(0.0001);
         drop(file);
-        let read_mb_s = (total_size as f64 / 1e6) / read_secs;
+        let read_mb_s = (total_size as f64 / BYTES_PER_MB) / read_secs;
         let read_iops = if chunk_size <= 64 * 1024 {
             Some(num_chunks as f64 / read_secs)
         } else {
@@ -674,8 +682,8 @@ fn clean_camera_dir(
                     let current = fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
                     if current.st_dev == stat.st_dev && current.st_ino == stat.st_ino {
                         match fs::unlinkat(dir, name, AtFlags::REMOVEDIR) {
-                            Ok(()) | Err(rustix::io::Errno::NOTEMPTY) => (),
-                            Err(e) => return Err(e.into()),
+                            Ok(()) => result.directories_removed += 1,
+                            Err(_) => result.failed_removals += 1,
                         }
                     }
                 }
@@ -683,7 +691,10 @@ fn clean_camera_dir(
             FileType::RegularFile
                 if metadata_tree || bytes.starts_with(b"._") || bytes == b".DS_Store" =>
             {
-                fs::unlinkat(dir, name, AtFlags::empty())?;
+                if fs::unlinkat(dir, name, AtFlags::empty()).is_err() {
+                    result.failed_removals += 1;
+                    continue;
+                }
                 result.files_removed += 1;
                 result.bytes_freed += stat.st_size as u64;
                 if result.cleaned_paths.len() < 50 {
@@ -713,6 +724,8 @@ pub async fn clean_camera_ghost_files(mount_point: String) -> Result<GhostCleanR
             "Mount changed"
         );
         let mut result = GhostCleanResult {
+            directories_removed: 0,
+            failed_removals: 0,
             files_removed: 0,
             bytes_freed: 0,
             cleaned_paths: Vec::new(),
@@ -1131,11 +1144,15 @@ fn camera_cleanup_preserves_excluded_trees() {
     for file in &keep {
         std::fs::write(file, b"sentinel").unwrap();
     }
+    std::fs::create_dir_all(root.path().join(".fseventsd/.Trashes")).unwrap();
+    std::fs::create_dir(root.path().join(".Spotlight-V100")).unwrap();
     let junk = root.path().join(".DS_Store");
     std::fs::write(&junk, b"junk").unwrap();
     let dir = std::fs::File::open(root.path()).unwrap();
     let dev = dir.metadata().unwrap().dev();
     let mut result = GhostCleanResult {
+        directories_removed: 0,
+        failed_removals: 0,
         files_removed: 0,
         bytes_freed: 0,
         cleaned_paths: vec![],
@@ -1143,7 +1160,15 @@ fn camera_cleanup_preserves_excluded_trees() {
     clean_camera_dir(&dir, root.path(), dev + 1, 0, false, &mut result).unwrap();
     assert!(junk.exists());
     clean_camera_dir(&dir, root.path(), dev, 0, false, &mut result).unwrap();
-    assert_eq!(result.files_removed, 1);
+    assert_eq!(
+        (
+            result.files_removed,
+            result.directories_removed,
+            result.failed_removals,
+            result.bytes_freed
+        ),
+        (1, 1, 1, 4)
+    );
     assert!(!junk.exists());
     for file in keep {
         assert_eq!(std::fs::read(file).unwrap(), b"sentinel");

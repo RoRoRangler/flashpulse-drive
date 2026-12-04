@@ -467,6 +467,16 @@ fn mount_device_silent(device_node: &str) -> Result<String, String> {
     mount_device_opts(device_node, true)
 }
 
+fn block_index(sample: u64, blocks: u64) -> u64 {
+    sample % blocks
+}
+
+#[test]
+fn final_block_reachable() {
+    assert_eq!(block_index(1, 1), 0);
+    assert_eq!([block_index(0, 2), block_index(31337, 2)], [0, 1]);
+}
+
 struct CleanupFile<'a>(&'a Path);
 impl<'a> Drop for CleanupFile<'a> {
     fn drop(&mut self) {
@@ -530,7 +540,6 @@ fn benchmark_cluster_performance(
     let mut bytes_written = 0u64;
     while bytes_written < target_bytes {
         if cancel_token.load(Ordering::Relaxed) {
-            let _ = std::fs::remove_file(&test_path);
             return Err("Sweep aborted by user".to_string());
         }
         let chunk = ((target_bytes - bytes_written) as usize).min(seq_buf_size);
@@ -541,14 +550,14 @@ fn benchmark_cluster_performance(
         // Emit transient speed update
         let elapsed = write_start.elapsed().as_secs_f64();
         if elapsed > 0.1 {
-            let cur_speed = (bytes_written as f64 / 1_048_576.0) / elapsed;
+            let cur_speed = (bytes_written as f64 / super::util::BYTES_PER_MB) / elapsed;
             let _ = app.emit("cluster-sweep-speed-update", cur_speed);
         }
     }
     file.sync_all().map_err(|e| format!("Sync failed: {}", e))?;
     let write_elapsed = write_start.elapsed().as_secs_f64();
     let seq_write_mb_s = if write_elapsed > 0.001 {
-        (bytes_written as f64 / 1_048_576.0) / write_elapsed
+        (bytes_written as f64 / super::util::BYTES_PER_MB) / write_elapsed
     } else {
         0.0
     };
@@ -568,7 +577,6 @@ fn benchmark_cluster_performance(
     let mut bytes_read = 0u64;
     while bytes_read < target_bytes {
         if cancel_token.load(Ordering::Relaxed) {
-            let _ = std::fs::remove_file(&test_path);
             return Err("Sweep aborted by user".to_string());
         }
         let chunk = ((target_bytes - bytes_read) as usize).min(seq_buf_size);
@@ -576,13 +584,13 @@ fn benchmark_cluster_performance(
             .read(&mut read_buf[..chunk])
             .map_err(|e| format!("Error during sequential read probe: {}", e))?;
         if n == 0 {
-            break;
+            return Err("Unexpected EOF during sequential read".into());
         }
         bytes_read += n as u64;
     }
     let read_elapsed = read_start.elapsed().as_secs_f64();
     let seq_read_mb_s = if read_elapsed > 0.001 {
-        (bytes_read as f64 / 1_048_576.0) / read_elapsed
+        (bytes_read as f64 / super::util::BYTES_PER_MB) / read_elapsed
     } else {
         0.0
     };
@@ -600,22 +608,23 @@ fn benchmark_cluster_performance(
 
     let num_random_ops = 150usize;
     let block_size = 4096usize;
-    let max_blocks = (target_bytes / block_size as u64).saturating_sub(1).max(1);
+    let block_count = target_bytes / block_size as u64;
     let random_buf = vec![0xA5u8; block_size];
 
     let random_write_start = Instant::now();
     for i in 0..num_random_ops {
         if cancel_token.load(Ordering::Relaxed) {
-            let _ = std::fs::remove_file(&test_path);
             return Err("Sweep aborted by user".to_string());
         }
-        let offset = ((i as u64 * 31337) % max_blocks) * (block_size as u64);
+        let offset = block_index(i as u64 * 31337, block_count) * (block_size as u64);
         rw_file
             .seek(SeekFrom::Start(offset))
             .map_err(|e| e.to_string())?;
         rw_file.write_all(&random_buf).map_err(|e| e.to_string())?;
     }
-    rw_file.sync_data().ok();
+    rw_file
+        .sync_all()
+        .map_err(|e| format!("Random write sync failed: {e}"))?;
     let rand_write_sec = random_write_start.elapsed().as_secs_f64();
     let random_write_iops = if rand_write_sec > 0.0001 {
         (num_random_ops as f64 / rand_write_sec).round() as u32
@@ -627,10 +636,9 @@ fn benchmark_cluster_performance(
     let mut r_buf = vec![0u8; block_size];
     for i in 0..num_random_ops {
         if cancel_token.load(Ordering::Relaxed) {
-            let _ = std::fs::remove_file(&test_path);
             return Err("Sweep aborted by user".to_string());
         }
-        let offset = ((i as u64 * 19937) % max_blocks) * (block_size as u64);
+        let offset = block_index(i as u64 * 19937, block_count) * (block_size as u64);
         rw_file
             .seek(SeekFrom::Start(offset))
             .map_err(|e| e.to_string())?;
@@ -643,14 +651,9 @@ fn benchmark_cluster_performance(
         0
     };
 
-    let avg_latency_ms = if (num_random_ops * 2) > 0 {
-        ((rand_write_sec + rand_read_sec) / (num_random_ops * 2) as f64) * 1000.0
-    } else {
-        0.0
-    };
+    let avg_latency_ms = ((rand_write_sec + rand_read_sec) / (num_random_ops * 2) as f64) * 1000.0;
 
     drop(rw_file);
-    let _ = std::fs::remove_file(&test_path);
 
     // Calculate cluster slack waste: percentage of cluster wasted on average for 256KB files
     // Formula: (cluster_bytes / 2) / 262144 * 100
@@ -1121,7 +1124,7 @@ pub async fn start_cluster_size_sweep(
     config.cluster_sizes_kb = validated_sizes;
 
     // Issue a fresh per-run ID & cancel token; cancel any prior worker without a race window
-    let (run_id, cancel_token) = SWEEP_COORDINATOR.start_run();
+    let (run_id, cancel_token) = SWEEP_COORDINATOR.start_run()?;
 
     let app_handle = app.clone();
     tokio::task::spawn_blocking(move || {

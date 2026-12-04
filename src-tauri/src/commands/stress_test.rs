@@ -140,7 +140,7 @@ pub async fn start_continuous_stress_test(
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
-    let (run_id, cancel_token) = STRESS_COORDINATOR.start_run();
+    let (run_id, cancel_token) = STRESS_COORDINATOR.start_run()?;
 
     let app_handle = app.clone();
     let mount_str = mount_point.clone();

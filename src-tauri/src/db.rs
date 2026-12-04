@@ -9,6 +9,52 @@ use crate::types::DriveHealth;
 
 static DB: OnceCell<Mutex<Connection>> = OnceCell::new();
 
+pub fn migrate_legacy(source: &std::path::Path, target: &std::path::Path) -> anyhow::Result<()> {
+    let temp = tempfile::NamedTempFile::new_in(
+        target
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("Missing database directory"))?,
+    )?;
+    let source = Connection::open_with_flags(source, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut dest = Connection::open(temp.path())?;
+    rusqlite::backup::Backup::new(&source, &mut dest)?.run_to_completion(
+        128,
+        std::time::Duration::from_millis(10),
+        None,
+    )?;
+    dest.pragma_update(None, "journal_mode", "DELETE")?;
+    let check: String = dest.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+    anyhow::ensure!(check == "ok", "Database integrity check failed");
+    dest.close().map_err(|(_, err)| err)?;
+    temp.as_file().sync_all()?;
+    temp.persist_noclobber(target)?;
+    Ok(())
+}
+
+#[test]
+fn migration_preserves_wal_and_existing_destination() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("driveduster.db");
+    let target = dir.path().join("flashpulse.db");
+    std::fs::write(&source, b"invalid").unwrap();
+    assert!(migrate_legacy(&source, &target).is_err());
+    assert!(!target.exists());
+    assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+    std::fs::remove_file(&source).unwrap();
+    let writer = Connection::open(&source).unwrap();
+    writer.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE t(i); INSERT INTO t VALUES(42)").unwrap();
+    migrate_legacy(&source, &target).unwrap();
+    writer.execute_batch("DELETE FROM t").unwrap();
+    assert!(migrate_legacy(&source, &target).is_err());
+    assert_eq!(
+        Connection::open(target)
+            .unwrap()
+            .query_row("SELECT i FROM t", [], |r| r.get::<_, i32>(0))
+            .unwrap(),
+        42
+    );
+}
+
 pub fn init_tables(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         r#"

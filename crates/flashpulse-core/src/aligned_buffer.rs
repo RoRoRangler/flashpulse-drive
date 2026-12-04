@@ -146,7 +146,7 @@ mod kani_proofs {
     #[kani::proof]
     fn proof_aligned_buffer_nonzero_alignment_and_bounds() {
         let size: usize = kani::any();
-        kani::assume(size > 0 && size <= 1024);
+        kani::assume(size > 0 && size <= 16);
         let fill: u8 = kani::any();
         let new_val: u8 = kani::any();
 

@@ -38,27 +38,11 @@ pub fn run() {
 
             let legacy_db_path = app_data_dir.join("driveduster.db");
             let db_path = app_data_dir.join("flashpulse.db");
-            if legacy_db_path.exists() && !db_path.exists() {
-                match std::fs::copy(&legacy_db_path, &db_path) {
-                    Ok(_) => {
-                        for suffix in ["-wal", "-shm"] {
-                            let legacy_sidecar =
-                                app_data_dir.join(format!("driveduster.db{}", suffix));
-                            let new_sidecar =
-                                app_data_dir.join(format!("flashpulse.db{}", suffix));
-                            if legacy_sidecar.exists() && !new_sidecar.exists() {
-                                let _ = std::fs::copy(&legacy_sidecar, &new_sidecar);
-                            }
-                        }
-                        log::info!("Migrated legacy database driveduster.db to flashpulse.db");
-                    }
-                    Err(e) => {
-                        log::warn!(
-                            "Failed to copy driveduster.db to flashpulse.db ({}); falling back to driveduster.db",
-                            e
-                        );
-                    }
-                }
+            if legacy_db_path.exists()
+                && !db_path.exists()
+                && db::migrate_legacy(&legacy_db_path, &db_path).is_err()
+            {
+                log::warn!("Database migration failed; retaining legacy database");
             }
 
             let target_db = if db_path.exists() || !legacy_db_path.exists() {
@@ -71,14 +55,22 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 let menu = tauri::menu::Menu::default(app.handle())?;
-                use tauri::{Emitter, menu::{MenuItem, HELP_SUBMENU_ID}};
-                let item = menu.get(HELP_SUBMENU_ID).ok_or("Missing default Help menu")?;
+                use tauri::{
+                    menu::{MenuItem, HELP_SUBMENU_ID},
+                    Emitter,
+                };
+                let item = menu
+                    .get(HELP_SUBMENU_ID)
+                    .ok_or("Missing default Help menu")?;
                 let help = item.as_submenu().ok_or("Invalid default Help menu")?;
                 for (id, label) in [
                     ("help-quick-start", "Quick Start: What FlashPulse Does"),
                     ("help-permissions", "Permissions & Privacy Guide"),
                     ("help-security", "Security & Formal Testing"),
-                    ("help-telemetry", "Inspect Advisor Telemetry Log (Sent & Received)"),
+                    (
+                        "help-telemetry",
+                        "Inspect Advisor Telemetry Log (Sent & Received)",
+                    ),
                 ] {
                     help.append(&MenuItem::with_id(app, id, label, true, None::<&str>)?)?;
                 }

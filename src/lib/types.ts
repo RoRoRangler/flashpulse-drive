@@ -340,6 +340,8 @@ export interface SnapshotInfo {
 
 export interface GhostCleanResult {
   files_removed: number;
+  directories_removed: number;
+  failed_removals: number;
   bytes_freed: number;
   cleaned_paths: string[];
 }

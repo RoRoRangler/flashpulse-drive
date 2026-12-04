@@ -802,6 +802,8 @@ if (typeof window !== "undefined" && !(window as any).__TAURI_INTERNALS__) {
         case "clean_camera_ghost_files": {
           const result: GhostCleanResult = {
             files_removed: 14,
+  directories_removed: 2,
+            failed_removals: 0,
             bytes_freed: 58_400_000,
             cleaned_paths: [
               `${args.mountPoint || "/Volumes/64gb-red"}/._DCIM`,

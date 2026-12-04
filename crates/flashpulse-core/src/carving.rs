@@ -204,6 +204,7 @@ mod kani_proofs {
     use super::*;
 
     #[kani::proof]
+    #[kani::unwind(10)]
     fn proof_compute_crc7_bounded() {
         let data: [u8; 5] = kani::any();
         let len: usize = kani::any();
@@ -213,6 +214,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
+    #[kani::unwind(10)]
     fn proof_pattern_block_roundtrip() {
         let size: usize = kani::any();
         kani::assume(size <= 32);

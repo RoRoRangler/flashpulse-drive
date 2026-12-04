@@ -81,3 +81,14 @@ jobs:
 
       - name: Test Workspace
         run: cargo test --workspace
+
+  rust-core-kani:
+    name: Rust Core & Kani (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: model-checking/kani-github-action@v1
+        with:
+          kani-version: '0.68.0'
+          working-directory: '.'
+          args: '-p flashpulse-core'

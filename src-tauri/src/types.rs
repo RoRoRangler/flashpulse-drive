@@ -378,6 +378,8 @@ pub struct SnapshotInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GhostCleanResult {
     pub files_removed: usize,
+    pub directories_removed: usize,
+    pub failed_removals: usize,
     pub bytes_freed: u64,
     pub cleaned_paths: Vec<String>,
 }

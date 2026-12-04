@@ -435,6 +435,37 @@ mod tests {
 
     proptest::proptest! {
         #[test]
+        fn generated_container_evidence(
+            boot in proptest::collection::vec(10u8..24, 1..5),
+            data in proptest::collection::vec(10u8..24, 1..5),
+            target in proptest::collection::vec(10u8..24, 1..5),
+            endpoint in 0usize..6,
+            fault in 0u8..4,
+        ) {
+            let mut runner = MockDiskRunner::new();
+            let paths = ["/", "/System/Volumes/Data", "/dev/disk3", "/dev/disk4", "/dev/disk8", "/dev/disk8s1"];
+            for (container, stores, mount) in [("disk3", &boot, Some(paths[0])), ("disk4", &data, Some(paths[1])), ("disk8", &target, None)] {
+                let entries: String = stores.iter().map(|n| format!("<string>disk{n}s2</string>")).collect();
+                let mut plist = root_apfs_synthesized_plist(container, "");
+                let start = plist.find("<array>").unwrap() + "<array>".len();
+                let end = plist.find("</array>").unwrap();
+                plist.replace_range(start..end, &entries);
+                if let Some(path) = mount { runner.insert_xml(path, &plist); }
+                runner.insert_xml(&format!("/dev/{container}"), &plist.replace(&format!("{container}s1s1"), container));
+            }
+            runner.insert_xml(paths[5], &device_plist("disk8s1", "disk8", false, true, true, "USB", None));
+            let path = paths[endpoint];
+            match fault {
+                1 => { runner.responses.remove(path); }
+                2 => runner.insert_xml(path, "<plist><"),
+                3 => runner.insert_xml(path, &device_plist("disk99", "disk98", false, true, true, "USB", None)),
+                _ => {}
+            }
+            let approved = validate_removable_drive_with_runner(&runner, paths[5], None).is_ok();
+            proptest::prop_assert_eq!(approved, fault == 0 && target.iter().all(|n| !boot.contains(n) && !data.contains(n)));
+        }
+
+        #[test]
         fn approval_excludes_boot_store(n in 1u8..40, backing in 0u8..24) {
             let mut runner = MockDiskRunner::new();
             let boot = root_apfs_synthesized_plist("disk3","disk12s2");
