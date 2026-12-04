@@ -219,15 +219,21 @@ mod kani_proofs {
         let size: usize = kani::any();
         kani::assume(size <= 16);
         let seq1: u64 = kani::any();
-        let seq2: u64 = kani::any();
 
         let block = generate_pattern_block(size, seq1);
         assert!(block.len() == size);
         assert!(verify_pattern_block(&block, seq1) == 0);
+    }
 
-        if size >= 8 && seq1 != seq2 {
-            assert!(verify_pattern_block(&block, seq2) > 0);
-        }
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn proof_pattern_block_detects_seq_mismatch() {
+        let seq1: u64 = kani::any();
+        let seq2: u64 = kani::any();
+        kani::assume(seq1 != seq2);
+
+        let block = generate_pattern_block(8, seq1);
+        assert!(verify_pattern_block(&block, seq2) > 0);
     }
 }
 
