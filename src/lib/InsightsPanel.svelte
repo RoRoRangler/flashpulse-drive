@@ -213,7 +213,7 @@
         </div>
       </div>
       <p class="card-desc">
-        macOS Finder and Spotlight automatically write hidden index caches (<code>.Spotlight-V100</code>, <code>.Trashes</code>, <code>.fseventsd</code>) and AppleDouble resource forks (<code>._*</code> dot-underscore files) onto external media. These invisible files confuse digital cameras, automotive car stereos, and 3D printers.
+        macOS Finder and Spotlight automatically write hidden index caches (<code>.Spotlight-V100</code>, <code>.DS_Store</code>, <code>.fseventsd</code>) and AppleDouble resource forks (<code>._*</code> dot-underscore files) onto external media. These invisible files confuse digital cameras, automotive car stereos, and 3D printers.
       </p>
       <div class="card-actions">
         {#if onSwitchTab}

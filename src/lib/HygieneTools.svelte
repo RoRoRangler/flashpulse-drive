@@ -1018,7 +1018,7 @@
         <div class="tool-header">
           <div>
             <h3>Camera & Drone Ghost File Cleaner</h3>
-            <p>Removes invisible macOS files that confuse cameras — <code>._*</code> resource forks, <code>.DS_Store</code>, <code>.Spotlight-V100</code>, <code>.Trashes</code>. Safe to remove without touching photos or videos.</p>
+            <p>Removes invisible macOS files that confuse cameras — <code>._*</code> resource forks, <code>.DS_Store</code>, <code>.Spotlight-V100</code>, <code>.fseventsd</code> (index directories at the volume root only). Safe to remove without touching photos or videos.</p>
           </div>
           <button class="btn-primary" onclick={cleanCameraGhosts} disabled={cleaningGhosts || !volume}>{cleaningGhosts ? "Cleaning…" : "Clean Media Ghosts"}</button>
         </div>

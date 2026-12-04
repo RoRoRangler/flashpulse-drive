@@ -104,17 +104,15 @@ const PROTECTED_HOME_SUBDIRS: &[&str] = &["Library", "Desktop", "Documents", "Do
 /// Rejects root, system directories, traversal (`..`), user home directory root,
 /// direct top-level home folders, Keychains, and null bytes.
 pub fn validate_safe_path_for_deletion(raw_path: &str) -> Result<PathBuf, String> {
-    let trimmed = raw_path.trim();
-
-    if trimmed.is_empty() {
+    if raw_path.is_empty() {
         return Err("Path cannot be empty".to_string());
     }
 
-    if trimmed.contains('\0') {
+    if raw_path.contains('\0') {
         return Err("Security Violation: Path contains null bytes".to_string());
     }
 
-    let path = Path::new(trimmed);
+    let path = Path::new(raw_path);
     if !path.is_absolute() {
         return Err("Security Violation: Deletion path must be absolute".to_string());
     }
@@ -125,23 +123,7 @@ pub fn validate_safe_path_for_deletion(raw_path: &str) -> Result<PathBuf, String
         );
     }
 
-    // Resolve canonical path to prevent symlink escapes and traversal attacks
-    let canonical = match std::fs::canonicalize(path) {
-        Ok(c) => c,
-        Err(e) => {
-            // If leaf doesn't exist yet, canonicalize its existing parent + normal file_name
-            if let Some(parent) = path.parent() {
-                let c_parent = std::fs::canonicalize(parent)
-                    .map_err(|pe| format!("Cannot resolve path '{}': {}", trimmed, pe))?;
-                let file_name = path
-                    .file_name()
-                    .ok_or_else(|| format!("Invalid file path: {}", e))?;
-                c_parent.join(file_name)
-            } else {
-                return Err(format!("Cannot canonicalize path: {}", e));
-            }
-        }
-    };
+    let canonical = deletion_entry(path)?;
 
     let canonical_str = canonical.to_string_lossy().to_string();
 
@@ -207,15 +189,19 @@ pub fn validate_safe_path_for_deletion(raw_path: &str) -> Result<PathBuf, String
     {
         if *top == "Users" {
             let sub_str = sub.to_string_lossy();
-            if rest.is_empty() && PROTECTED_HOME_SUBDIRS.contains(&sub_str.as_ref()) {
+            if rest.is_empty()
+                && PROTECTED_HOME_SUBDIRS
+                    .iter()
+                    .any(|name| sub_str.eq_ignore_ascii_case(name))
+            {
                 return Err(format!(
                     "Security Shield Blocked: Cannot delete top-level user directory '{}'",
                     canonical_str
                 ));
             }
-            if sub_str == "Library" {
+            if sub_str.eq_ignore_ascii_case("Library") {
                 if let Some(Component::Normal(lib_child)) = rest.first() {
-                    if *lib_child == "Keychains" {
+                    if lib_child.eq_ignore_ascii_case("Keychains") {
                         return Err(format!(
                             "Security Shield Blocked: Access to user Keychains '{}' is forbidden",
                             canonical_str
@@ -229,58 +215,52 @@ pub fn validate_safe_path_for_deletion(raw_path: &str) -> Result<PathBuf, String
     Ok(canonical)
 }
 
-/// Validate that a mount point is safe for removable volume operations.
-/// Canonicalizes the path and strictly requires it resides under /Volumes/<volume>.
+fn deletion_entry(path: &Path) -> Result<PathBuf, String> {
+    let name = path.file_name().ok_or("Missing deletion leaf")?;
+    if path
+        .as_os_str()
+        .as_encoded_bytes()
+        .rsplit(|b| *b == b'/')
+        .next()
+        != Some(name.as_encoded_bytes())
+    {
+        return Err("Ambiguous deletion leaf".into());
+    }
+    let parent = path
+        .parent()
+        .ok_or("Missing parent")?
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let entry = parent.join(name);
+    std::fs::symlink_metadata(&entry).map_err(|e| e.to_string())?;
+    Ok(entry)
+}
+
 pub fn validate_removable_mount_point(mount_point: &str) -> Result<PathBuf, String> {
-    if mount_point.contains('\0') {
-        return Err("Security Violation: Mount point contains null bytes".to_string());
+    let path = Path::new(mount_point);
+    if path.parent() != Some(Path::new("/Volumes"))
+        || path.canonicalize().map_err(|e| e.to_string())?.as_os_str() != path.as_os_str()
+    {
+        return Err("Expected exact external mount root".into());
     }
-
-    let trimmed = mount_point.trim();
-    if trimmed.is_empty() {
-        return Err("Mount point cannot be empty".to_string());
+    let output = Command::new("/usr/sbin/diskutil")
+        .args(["info", "-plist", mount_point])
+        .output()
+        .map_err(|e| e.to_string())?;
+    let info = plist::Value::from_reader(std::io::Cursor::new(output.stdout))
+        .map_err(|e| e.to_string())?;
+    let dict = info.as_dictionary().ok_or("Invalid disk information")?;
+    if !output.status.success()
+        || dict.get("MountPoint").and_then(plist::Value::as_string) != Some(mount_point)
+        || !(dict.get("Internal").and_then(plist::Value::as_boolean) == Some(false)
+            || dict
+                .get("RemovableMedia")
+                .and_then(plist::Value::as_boolean)
+                == Some(true))
+    {
+        return Err("Expected OS-reported external or removable volume".into());
     }
-
-    let path = Path::new(trimmed);
-    if path.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err("Security Violation: Mount point cannot contain '..' traversal".to_string());
-    }
-
-    let canonical = std::fs::canonicalize(path)
-        .map_err(|e| format!("Invalid mount point path '{}': {}", trimmed, e))?;
-
-    for &forbidden in &[
-        "/",
-        "/System",
-        "/System/Volumes/Data",
-        "/Users",
-        "/Library",
-        "/Applications",
-        "/etc",
-        "/var",
-        "/private",
-        "/tmp",
-        "/Volumes",
-    ] {
-        if canonical == Path::new(forbidden)
-            || (forbidden != "/Volumes" && canonical.starts_with(forbidden) && forbidden != "/")
-        {
-            return Err(format!(
-                "Security Violation: Canonical mount point '{}' is a protected system path",
-                canonical.display()
-            ));
-        }
-    }
-
-    let canonical_str = canonical.to_string_lossy();
-    if !canonical_str.starts_with("/Volumes/") || canonical.components().count() < 3 {
-        return Err(format!(
-            "Security Violation: Removable mount point '{}' must resolve inside /Volumes/<volume>",
-            canonical_str
-        ));
-    }
-
-    Ok(canonical)
+    Ok(path.to_owned())
 }
 
 /// Validate that a device node strictly matches ^/dev/disk[0-9]+(s[0-9]+)?$
@@ -298,8 +278,6 @@ pub fn validate_bsd_partition(device: &str) -> Result<String, String> {
 /// Safely move a path to system trash using parameterized AppleScript (no string interpolation)
 pub fn safe_trash_path(path: &str) -> Result<(), String> {
     let canonical = validate_safe_path_for_deletion(path)?;
-    let canonical_str = canonical.to_string_lossy().to_string();
-
     // Pass canonical path via argv parameter to prevent script injection
     let output = Command::new("osascript")
         .args([
@@ -310,7 +288,7 @@ pub fn safe_trash_path(path: &str) -> Result<(), String> {
             "-e",
             "end run",
         ])
-        .arg(&canonical_str)
+        .arg(&canonical)
         .output()
         .map_err(|e| format!("Process execution error invoking AppleScript: {}", e))?;
 
@@ -551,11 +529,6 @@ mod tests {
             for sub in &["Library", "Desktop", "Documents", "Downloads"] {
                 assert!(validate_safe_path_for_deletion(&format!("{}/{}", home, sub)).is_err());
             }
-            let downloads_dir = Path::new(&home).join("Downloads");
-            if downloads_dir.is_dir() && Path::new(&home).starts_with("/Users") {
-                let sample = format!("{}/Downloads/flashpulse_test_artifact.dmg", home);
-                assert!(validate_safe_path_for_deletion(&sample).is_ok());
-            }
         }
     }
 
@@ -622,4 +595,17 @@ mod tests {
         // Verify dynamic self-tests passed
         assert!(audit.checks.iter().take(4).all(|c| c.passed));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn deletion_preserves_link_and_whitespace() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let target = root.join("must not delete");
+    std::fs::write(&target, b"sentinel").unwrap();
+    let link = root.join("selected ");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    assert_eq!(deletion_entry(&link).unwrap(), link);
+    assert!(deletion_entry(&root.join("selected")).is_err());
 }

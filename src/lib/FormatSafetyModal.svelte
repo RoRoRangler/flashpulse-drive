@@ -291,12 +291,13 @@
         }
       });
 
-      const res = await invoke<FormatResult>("apply_cluster_format", {
-        deviceNode: dev,
+      const scope = {
         mountPoint: activeVol.mount_point,
         volumeLabel: customLabel || activeVol.name || "UNTITLED",
         clusterSizeKb: targetClusterKb,
-      });
+      };
+      const approvalToken = await invoke<string>("issue_format_approval", {deviceNode: dev, mountPoint: scope.mountPoint, operation: "format", scope});
+      const res = await invoke<FormatResult>("apply_cluster_format", {deviceNode: dev, ...scope, approvalToken});
 
       if (elapsedTimer) clearInterval(elapsedTimer);
       formatResult = res;

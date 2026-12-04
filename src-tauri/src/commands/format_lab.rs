@@ -75,33 +75,188 @@ pub fn validate_removable_drive_for_format(
     Ok(validated.device_node)
 }
 
-/// Unmount a volume safely using diskutil, with automatic force-unmount fallback for dissenters
+#[derive(Clone, PartialEq, Eq)]
+struct MediaIdentity {
+    device: String,
+    size: u64,
+    media_uuid: Option<String>,
+}
+
+fn media_identity(device: &str) -> Result<MediaIdentity, String> {
+    let device = crate::security::validate_bsd_partition(device)?;
+    let dict = diskutil_info_plist(&device)?;
+    if dict.get("DeviceIdentifier").and_then(|v| v.as_string()) != device.strip_prefix("/dev/") {
+        return Err("Target identifier changed".into());
+    }
+    let size = dict
+        .get("TotalSize")
+        .and_then(|v| v.as_unsigned_integer())
+        .filter(|n| *n > 0)
+        .ok_or("Missing target size")?;
+    let media_uuid = dict
+        .get("DiskUUID")
+        .map(|v| {
+            v.as_string()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .ok_or("Invalid disk UUID")
+        })
+        .transpose()?;
+    Ok(MediaIdentity {
+        device,
+        size,
+        media_uuid,
+    })
+}
+
+struct Approval {
+    token: String,
+    issued: Instant,
+    operation: String,
+    scope: serde_json::Value,
+    media: MediaIdentity,
+}
+
+static APPROVAL: Mutex<Option<Approval>> = Mutex::new(None);
+
+#[tauri::command]
+pub fn issue_format_approval(
+    device_node: String,
+    mount_point: String,
+    operation: String,
+    scope: serde_json::Value,
+) -> Result<String, String> {
+    if !crate::security::get_runtime_capabilities().supports_destructive_format
+        || !matches!(operation.as_str(), "format" | "sweep")
+    {
+        return Err("Formatting unavailable".into());
+    }
+    validate_removable_drive_for_format(&device_node, &mount_point)?;
+    let media = media_identity(&device_node)?;
+    let token = format!("{:032x}", rand::random::<u128>());
+    *APPROVAL.lock().map_err(|_| "Approval unavailable")? = Some(Approval {
+        token: token.clone(),
+        issued: Instant::now(),
+        operation,
+        scope,
+        media,
+    });
+    Ok(token)
+}
+
+fn consume(
+    token: &str,
+    operation: &str,
+    scope: serde_json::Value,
+    device: &str,
+) -> Result<MediaIdentity, String> {
+    let mut slot = APPROVAL.lock().map_err(|_| "Approval unavailable")?;
+    consume_approval(&mut slot, token, operation, scope, || {
+        media_identity(device)
+    })
+}
+
+fn consume_approval(
+    slot: &mut Option<Approval>,
+    token: &str,
+    operation: &str,
+    scope: serde_json::Value,
+    identity: impl FnOnce() -> Result<MediaIdentity, String>,
+) -> Result<MediaIdentity, String> {
+    let approval = slot.take().ok_or("Confirmation required")?;
+    if approval.token != token
+        || approval.operation != operation
+        || approval.scope != scope
+        || approval.issued.elapsed().as_secs() >= 60
+        || approval.media != identity()?
+    {
+        return Err("Approval expired or target or scope changed".into());
+    }
+    Ok(approval.media)
+}
+
 fn unmount_device(device_node: &str) -> Result<(), String> {
-    let validated_dev = crate::security::validate_bsd_partition(device_node)?;
-    let output = Command::new("diskutil")
-        .args(["unmount", &validated_dev])
+    let device = crate::security::validate_bsd_partition(device_node)?;
+    let out = Command::new("/usr/sbin/diskutil")
+        .args(["unmount", &device])
         .output()
-        .map_err(|e| format!("Failed to invoke diskutil unmount: {}", e))?;
-
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        if !err.contains("already unmounted") && !err.is_empty() {
-            let force_output = Command::new("diskutil")
-                .args(["unmount", "force", &validated_dev])
-                .output()
-                .map_err(|e| format!("Failed to invoke diskutil unmount force: {}", e))?;
-
-            if !force_output.status.success() {
-                let force_err = String::from_utf8_lossy(&force_output.stderr)
-                    .trim()
-                    .to_string();
-                if !force_err.contains("already unmounted") && !force_err.is_empty() {
-                    return Err(format!("diskutil unmount failed: {}", force_err));
-                }
-            }
-        }
+        .map_err(|e| format!("Failed to invoke diskutil unmount: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "diskutil unmount failed ({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     Ok(())
+}
+
+trait FormatRunner {
+    fn revalidate(&self) -> Result<(), String>;
+    fn authorize(&self, args: &[&str]) -> Result<(), String>;
+    fn unmount(&self) -> Result<(), String>;
+    fn write(&self, args: &[&str]) -> Result<(), String>;
+}
+
+fn guarded_format(runner: &impl FormatRunner, args: &[&str]) -> Result<(), String> {
+    runner.revalidate()?;
+    runner.authorize(args)?;
+    runner.revalidate()?;
+    runner.unmount()?;
+    runner.revalidate()?;
+    runner.write(args)
+}
+
+struct SystemFormat<'a> {
+    media: &'a MediaIdentity,
+    direct: bool,
+    cancelled: &'a AtomicBool,
+}
+
+impl FormatRunner for SystemFormat<'_> {
+    fn revalidate(&self) -> Result<(), String> {
+        validate_removable_drive_for_format(&self.media.device, "")?;
+        if media_identity(&self.media.device)? != *self.media
+            || self.cancelled.load(Ordering::Acquire)
+        {
+            return Err("Formatting canceled or target changed".into());
+        }
+        Ok(())
+    }
+    fn authorize(&self, args: &[&str]) -> Result<(), String> {
+        if self.direct {
+            return Ok(());
+        }
+        let out = Command::new("/usr/bin/sudo")
+            .args(["-n", "-l", "--", "/sbin/newfs_exfat"])
+            .args(args)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err("Administrator authorization unavailable; formatting refused".into());
+        }
+        Ok(())
+    }
+    fn unmount(&self) -> Result<(), String> {
+        unmount_device(&self.media.device)
+    }
+    fn write(&self, args: &[&str]) -> Result<(), String> {
+        let mut command = if self.direct {
+            Command::new("/sbin/newfs_exfat")
+        } else {
+            let mut cmd = Command::new("/usr/bin/sudo");
+            cmd.args(["-n", "/sbin/newfs_exfat"]);
+            cmd
+        };
+        let out = command.args(args).output().map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(format!(
+                "Format or administrator authorization failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Derive a deterministic 32-bit Volume Serial Number from the device node and label
@@ -127,16 +282,14 @@ fn validate_cluster_size_kb(cluster_size_kb: u32) -> Result<u32, String> {
 }
 
 /// Format an ExFAT partition with specified cluster size in bytes and optional stable volume ID.
-/// Attempts low-level newfs_exfat on raw character device. If denied by OS permissions,
-/// invokes a single scoped elevated `osascript` using `on run argv` and `quoted form of`
-/// without altering raw device file permissions (no chmod 666).
 fn format_exfat_cluster(
-    device_node: &str,
+    media: &MediaIdentity,
+    cancelled: &AtomicBool,
     cluster_bytes: u64,
     volume_label: &str,
     volume_id: Option<u32>,
 ) -> Result<(), String> {
-    let validated_dev = crate::security::validate_bsd_partition(device_node)?;
+    let validated_dev = &media.device;
 
     // Validate cluster_bytes falls within 16KB..=4MB power-of-two ExFAT bounds
     let cluster_kb = u32::try_from(cluster_bytes / 1024)
@@ -150,11 +303,6 @@ fn format_exfat_cluster(
             cluster_bytes
         ));
     }
-
-    // Make sure partition is unmounted before raw filesystem synthesis
-    let _ = Command::new("diskutil")
-        .args(["unmount", &validated_dev])
-        .output();
 
     // Character raw device is required for newfs_exfat: /dev/rdiskXsY
     let rdevice = validated_dev.replacen("/dev/disk", "/dev/rdisk", 1);
@@ -179,67 +327,14 @@ fn format_exfat_cluster(
     }
     args.push(&rdevice);
 
-    // 1. Attempt direct unprivileged execution first
-    let output = Command::new("newfs_exfat").args(&args).output();
-
-    match output {
-        Ok(out) if out.status.success() => Ok(()),
-        Ok(out) => {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            let combined = format!("{} {}", stderr, stdout);
-
-            // If raw block access requires elevated permissions on macOS, invoke scoped osascript with argv quoting
-            if combined.contains("Permission denied") || out.status.code() == Some(1) {
-                let priv_out = if let Some(id) = volume_id {
-                    let vid = format!("0x{:08X}", id);
-                    Command::new("osascript")
-                        .args([
-                            "-e",
-                            "on run argv",
-                            "-e",
-                            r#"do shell script "/sbin/newfs_exfat -R -b " & quoted form of (item 1 of argv) & " -v " & quoted form of (item 2 of argv) & " -I " & quoted form of (item 3 of argv) & " " & quoted form of (item 4 of argv) with administrator privileges"#,
-                            "-e",
-                            "end run",
-                            &cluster_str,
-                            &clean_label,
-                            &vid,
-                            &rdevice,
-                        ])
-                        .output()
-                } else {
-                    Command::new("osascript")
-                        .args([
-                            "-e",
-                            "on run argv",
-                            "-e",
-                            r#"do shell script "/sbin/newfs_exfat -R -b " & quoted form of (item 1 of argv) & " -v " & quoted form of (item 2 of argv) & " " & quoted form of (item 3 of argv) with administrator privileges"#,
-                            "-e",
-                            "end run",
-                            &cluster_str,
-                            &clean_label,
-                            &rdevice,
-                        ])
-                        .output()
-                }
-                .map_err(|e| format!("Failed to spawn osascript for elevated formatting: {}", e))?;
-
-                if priv_out.status.success() {
-                    Ok(())
-                } else {
-                    let priv_err = String::from_utf8_lossy(&priv_out.stderr).trim().to_string();
-                    if priv_err.contains("User canceled") || priv_err.contains("-128") {
-                        Err("Administrator authorization was canceled by the user. Root permissions are required to format storage media with custom cluster sizes.".to_string())
-                    } else {
-                        Err(format!("Elevated newfs_exfat failed: {}", priv_err))
-                    }
-                }
-            } else {
-                Err(format!("newfs_exfat failed: {}", combined.trim()))
-            }
-        }
-        Err(e) => Err(format!("Failed to execute newfs_exfat: {}", e)),
-    }
+    guarded_format(
+        &SystemFormat {
+            media,
+            cancelled,
+            direct: OpenOptions::new().write(true).open(&rdevice).is_ok(),
+        },
+        &args,
+    )
 }
 
 /// Extract allocation block size from a parsed diskutil plist Dictionary
@@ -579,6 +674,7 @@ fn benchmark_cluster_performance(
 fn run_sweep_worker(
     app: AppHandle,
     config: ClusterSweepConfig,
+    approved: Option<MediaIdentity>,
     run_id: u64,
     cancel_token: Arc<AtomicBool>,
 ) {
@@ -646,17 +742,16 @@ fn run_sweep_worker(
                 total_sizes,
                 config.device_node
             ));
-            if let Err(e) = unmount_device(&config.device_node) {
-                log_messages.push(format!("⚠️ Warning during unmount: {}", e));
-            }
-
             // Step 2: Format ExFAT with cluster_bytes and stable volume ID (elevates cleanly via scoped osascript if needed)
             log_messages.push(format!(
                 "Formatting with newfs_exfat -R -b {} -v {} -I 0x{:08X}",
                 cluster_bytes, config.volume_label, stable_volume_id
             ));
             if let Err(e) = format_exfat_cluster(
-                &config.device_node,
+                approved
+                    .as_ref()
+                    .expect("destructive sweep requires approval"),
+                &cancel_token,
                 cluster_bytes,
                 &config.volume_label,
                 Some(stable_volume_id),
@@ -810,7 +905,7 @@ fn run_sweep_worker(
             ));
 
             // Auto-format winner if requested OR if exhaustive mode
-            let should_apply_winner = !is_fast_mode;
+            let should_apply_winner = !is_fast_mode && config.auto_apply_winner;
 
             if should_apply_winner
                 && !cancel_token.load(Ordering::Relaxed)
@@ -822,14 +917,28 @@ fn run_sweep_worker(
                 ));
                 let cluster_bytes = (win_kb as u64) * 1024;
                 ensure_window_focus(&app);
-                let _ = unmount_device(&config.device_node);
+
                 if let Err(e) = format_exfat_cluster(
-                    &config.device_node,
+                    approved
+                        .as_ref()
+                        .expect("destructive sweep requires approval"),
+                    &cancel_token,
                     cluster_bytes,
                     &config.volume_label,
                     Some(stable_volume_id),
                 ) {
-                    log_messages.push(format!("⚠️ Note on formatting to winner: {}", e));
+                    let mut state = LAST_SWEEP_PROGRESS
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    if let Some(progress) = state.as_mut() {
+                        progress.is_running = false;
+                        progress.is_complete = false;
+                        progress.current_stage = "Final format failed".into();
+                        progress.error = Some(e);
+                        progress.log_messages = log_messages;
+                        let _ = app.emit("cluster-sweep-progress", &*progress);
+                    }
+                    return;
                 }
                 if let Ok(m) = mount_device(&config.device_node) {
                     current_mount = m.clone();
@@ -967,6 +1076,7 @@ fn run_sweep_worker(
 pub async fn start_cluster_size_sweep(
     app: AppHandle,
     mut config: ClusterSweepConfig,
+    approval_token: Option<String>,
 ) -> Result<String, String> {
     match config.sweep_mode.as_deref() {
         None | Some("fast_silicon") if config.auto_apply_winner => {
@@ -975,6 +1085,16 @@ pub async fn start_cluster_size_sweep(
         None | Some("fast_silicon" | "exhaustive_reformat") => {}
         _ => return Err("Unknown sweep mode".into()),
     }
+    let approved = if config.sweep_mode.as_deref() == Some("exhaustive_reformat") {
+        Some(consume(
+            approval_token.as_deref().ok_or("Confirmation required")?,
+            "sweep",
+            serde_json::to_value(&config).map_err(|e| e.to_string())?,
+            &config.device_node,
+        )?)
+    } else {
+        None
+    };
     // 1. Strict Security Firewall Verification
     let validated_dev = if crate::security::get_runtime_capabilities().is_app_sandboxed {
         if !crate::security::is_sandbox_volume(&config.mount_point)
@@ -1008,7 +1128,7 @@ pub async fn start_cluster_size_sweep(
         let _finish_guard = scopeguard::guard((), move |_| {
             SWEEP_COORDINATOR.finish_run(run_id);
         });
-        run_sweep_worker(app_handle, config, run_id, cancel_token);
+        run_sweep_worker(app_handle, config, approved, run_id, cancel_token);
     });
 
     Ok("Cluster size optimization sweep initiated".to_string())
@@ -1039,6 +1159,7 @@ pub fn sanitize_volume_label(label: &str) -> String {
 /// Apply a specific cluster format to the removable drive on demand with real-time stage event streaming
 #[tauri::command]
 pub async fn apply_cluster_format(
+    approval_token: String,
     app: AppHandle,
     device_node: String,
     mount_point: String,
@@ -1048,6 +1169,12 @@ pub async fn apply_cluster_format(
     if !crate::security::get_runtime_capabilities().supports_destructive_format {
         return Err("Formatting is unavailable in this edition".into());
     }
+    let approved = consume(
+        &approval_token,
+        "format",
+        serde_json::json!({"mountPoint":mount_point,"volumeLabel":volume_label,"clusterSizeKb":cluster_size_kb}),
+        &device_node,
+    )?;
     let cluster_size_kb = validate_cluster_size_kb(cluster_size_kb)?;
     let dev = device_node.trim().to_string();
     let mp = mount_point.trim().to_string();
@@ -1129,43 +1256,6 @@ pub async fn apply_cluster_format(
         None,
     );
 
-    let dev_clone = dev.clone();
-    let unmount_res = tokio::task::spawn_blocking(move || unmount_device(&dev_clone))
-        .await
-        .map_err(|e| e.to_string())?;
-    if let Err(e) = unmount_res {
-        emit_stage(
-            "error",
-            2,
-            35,
-            "Unmount Failed",
-            Some(&format!(
-                "❌ diskutil unmount failed: {}. Drive may be busy.",
-                e
-            )),
-            None,
-            Some(&e),
-        );
-        return Err(format!(
-            "Unmount failed (drive may be busy with Spotlight or open files): {}",
-            e
-        ));
-    }
-    emit_stage(
-        "unmounting",
-        2,
-        45,
-        "Clean filesystem unmount complete",
-        Some(&format!(
-            "⏏️ Unmounted '{}' successfully. Partition table released.",
-            dev
-        )),
-        None,
-        None,
-    );
-
-    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
-
     // Stage 3: Synthesizing NAND-aligned geometry and ExFAT boot record (65%)
     let rdevice = if dev.starts_with("/dev/disk") {
         dev.replace("/dev/disk", "/dev/rdisk")
@@ -1188,11 +1278,11 @@ pub async fn apply_cluster_format(
         None,
     );
 
-    let dev_clone2 = dev.clone();
     let clean_label_clone = clean_label.clone();
     let format_res = tokio::task::spawn_blocking(move || {
         format_exfat_cluster(
-            &dev_clone2,
+            &approved,
+            &AtomicBool::new(false),
             cluster_bytes,
             &clean_label_clone,
             Some(stable_id),
@@ -1446,6 +1536,98 @@ mod tests {
     use super::*;
 
     #[test]
+    fn approval_matches_once_before_expiry() {
+        let media = MediaIdentity {
+            device: "/dev/disk9s1".into(),
+            size: 1024,
+            media_uuid: None,
+        };
+        for fault in ["token", "operation", "scope", "expired", "identity", "none"] {
+            let mut slot = Some(Approval {
+                token: "abc".into(),
+                operation: "format".into(),
+                scope: serde_json::json!(64),
+                issued: Instant::now()
+                    - std::time::Duration::from_secs(if fault == "expired" { 60 } else { 0 }),
+                media: media.clone(),
+            });
+            let check = |slot: &mut Option<Approval>| {
+                consume_approval(
+                    slot,
+                    if fault == "token" { "xyz" } else { "abc" },
+                    if fault == "operation" {
+                        "sweep"
+                    } else {
+                        "format"
+                    },
+                    serde_json::json!(if fault == "scope" { 128 } else { 64 }),
+                    || {
+                        let mut actual = media.clone();
+                        if fault == "identity" {
+                            actual.size += 1;
+                        }
+                        Ok(actual)
+                    },
+                )
+            };
+            assert_eq!(check(&mut slot).is_ok(), fault == "none");
+            assert!(check(&mut slot).is_err());
+        }
+    }
+
+    #[test]
+    fn invalidation_prevents_writer_invocation() {
+        use std::cell::Cell;
+        struct Mock {
+            fault: &'static str,
+            unmounted: Cell<bool>,
+            writers: Cell<usize>,
+        }
+        impl FormatRunner for Mock {
+            fn authorize(&self, _: &[&str]) -> Result<(), String> {
+                if self.fault == "denied elevation" {
+                    Err(self.fault.into())
+                } else {
+                    Ok(())
+                }
+            }
+            fn unmount(&self) -> Result<(), String> {
+                if self.fault == "unmount failure" {
+                    return Err(self.fault.into());
+                }
+                self.unmounted.set(true);
+                Ok(())
+            }
+            fn revalidate(&self) -> Result<(), String> {
+                if self.unmounted.get() && matches!(self.fault, "identity changed" | "cancelled") {
+                    Err(self.fault.into())
+                } else {
+                    Ok(())
+                }
+            }
+            fn write(&self, _: &[&str]) -> Result<(), String> {
+                self.writers.set(self.writers.get() + 1);
+                Ok(())
+            }
+        }
+        for fault in [
+            "unmount failure",
+            "identity changed",
+            "cancelled",
+            "denied elevation",
+            "none",
+        ] {
+            let mock = Mock {
+                fault,
+                unmounted: Cell::new(false),
+                writers: Cell::new(0),
+            };
+            assert_eq!(guarded_format(&mock, &[]).is_ok(), fault == "none");
+            assert_eq!(mock.writers.get(), usize::from(fault == "none"));
+        }
+    }
+
+    #[test]
     fn test_reject_root_and_boot_container() {
         assert!(validate_removable_drive_for_format("/dev/disk0", "/").is_err());
         assert!(validate_removable_drive_for_format("/dev/disk0s1", "/").is_err());
@@ -1571,7 +1753,14 @@ mod tests {
                 validate_removable_drive_for_format("/dev/disk9s1", "/Volumes/LABTEST").is_ok()
             );
             assert!(unmount_device("/dev/disk9s1").is_ok());
-            assert!(format_exfat_cluster("/dev/disk9s1", 131072, "LABTEST", None).is_ok());
+            assert!(format_exfat_cluster(
+                &media_identity("/dev/disk9s1").unwrap(),
+                &AtomicBool::new(false),
+                131072,
+                "LABTEST",
+                None
+            )
+            .is_ok());
             let m = mount_device("/dev/disk9s1");
             assert!(m.is_ok());
             assert_eq!(m.unwrap(), "/Volumes/LABTEST");

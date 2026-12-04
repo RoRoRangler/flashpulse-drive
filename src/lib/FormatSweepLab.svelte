@@ -482,7 +482,10 @@
         auto_apply_winner: sweepMode === "exhaustive_reformat" && autoApplyWinner,
         sweep_mode: sweepMode,
       };
-      await invoke("start_cluster_size_sweep", { config });
+      const approvalToken = config.sweep_mode === "exhaustive_reformat"
+        ? await invoke<string>("issue_format_approval", {deviceNode: config.device_node, mountPoint: config.mount_point, operation: "sweep", scope: config})
+        : null;
+      await invoke("start_cluster_size_sweep", { config, approvalToken });
       isSweepRunning = true;
     } catch (e: any) {
       sweepError = String(e);

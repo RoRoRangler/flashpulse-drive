@@ -1,9 +1,6 @@
 //! Mockable OS command traits and pure removable-drive safety firewall.
 
-use crate::validation::{
-    extract_apfs_backing_whole_disks_from_dict, strip_partition_to_whole_disk,
-    validate_bsd_partition,
-};
+use crate::validation::{strip_partition_to_whole_disk, validate_bsd_partition};
 use plist::Dictionary;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -102,49 +99,88 @@ fn validate_lexical_volumes_mount(mount_point: &str) -> Result<String, String> {
     Ok(normalized.to_string())
 }
 
+fn checked_parent(dict: &Dictionary) -> Result<&str, String> {
+    let parent = dict
+        .get("ParentWholeDisk")
+        .and_then(|v| v.as_string())
+        .ok_or("Missing parent disk")?;
+    let id = dict
+        .get("DeviceIdentifier")
+        .and_then(|v| v.as_string())
+        .ok_or("Missing device identifier")?;
+    if !valid_whole(parent)
+        || strip_partition_to_whole_disk(id) != parent
+        || dict
+            .get("APFSContainerReference")
+            .is_some_and(|v| v.as_string() != Some(parent))
+    {
+        return Err("Inconsistent parent disk".into());
+    }
+    Ok(parent)
+}
+
+fn valid_whole(id: &str) -> bool {
+    id.strip_prefix("disk")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn read_parent<R: DiskCommandRunner>(runner: &R, id: &str) -> Result<Dictionary, String> {
+    let dict = parse_plist_dict(&runner.diskutil_info_plist(&format!("/dev/{id}"))?, id)?;
+    if dict.get("DeviceIdentifier").and_then(|v| v.as_string()) != Some(id) {
+        return Err("Inconsistent parent plist identity".into());
+    }
+    Ok(dict)
+}
+
+fn physical_stores(dict: &Dictionary) -> Result<Option<HashSet<String>>, String> {
+    let Some(value) = dict.get("APFSPhysicalStores") else {
+        return Ok(None);
+    };
+    let items = value
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .ok_or("Missing physical stores")?;
+    let mut disks = HashSet::new();
+    for item in items {
+        let id = if let Some(d) = item.as_dictionary() {
+            let a = d.get("APFSPhysicalStore");
+            let b = d.get("DeviceIdentifier");
+            if a.is_some() && b.is_some() && a != b {
+                return Err("Conflicting physical store identifiers".into());
+            }
+            a.or(b).and_then(|v| v.as_string())
+        } else {
+            item.as_string()
+        }
+        .ok_or("Malformed physical store")?;
+        let whole = strip_partition_to_whole_disk(id);
+        if !valid_whole(&whole) || !id.starts_with(&whole) {
+            return Err("Invalid physical store identifier".into());
+        }
+        disks.insert(whole);
+    }
+    Ok(Some(disks))
+}
+
 fn collect_boot_backing_disks<R: DiskCommandRunner>(runner: &R) -> Result<HashSet<String>, String> {
     let mut boot_disks = HashSet::new();
     boot_disks.insert("disk0".to_string());
 
-    for root_mount in ["/", "/System/Volumes/Data"] {
-        match runner.diskutil_info_plist(root_mount) {
-            Ok(bytes) => {
-                let dict = parse_plist_dict(&bytes, root_mount)?;
-                for disk in extract_apfs_backing_whole_disks_from_dict(&dict) {
-                    boot_disks.insert(disk);
-                }
-
-                for key in ["ParentWholeDisk", "APFSContainerReference"] {
-                    if let Some(container_id) = dict.get(key).and_then(|v| v.as_string()) {
-                        let whole = strip_partition_to_whole_disk(container_id);
-                        if !whole.is_empty() {
-                            boot_disks.insert(whole.clone());
-                            if let Ok(c_bytes) =
-                                runner.diskutil_info_plist(&format!("/dev/{whole}"))
-                            {
-                                if let Ok(c_dict) = parse_plist_dict(&c_bytes, &whole) {
-                                    for backing in
-                                        extract_apfs_backing_whole_disks_from_dict(&c_dict)
-                                    {
-                                        boot_disks.insert(backing);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            Err(e) => {
-                if root_mount == "/" {
-                    return Err(format!(
-                        "Cannot resolve macOS boot disk backing stores: {}",
-                        e
-                    ));
-                }
-            }
+    for mount in ["/", "/System/Volumes/Data"] {
+        let bytes = runner
+            .diskutil_info_plist(mount)
+            .map_err(|e| format!("Cannot resolve boot disk backing stores: {e}"))?;
+        let root = parse_plist_dict(&bytes, mount)?;
+        let parent = checked_parent(&root)?;
+        let container = read_parent(runner, parent)?;
+        let stores =
+            physical_stores(&container)?.ok_or("Missing boot container physical stores")?;
+        if physical_stores(&root)?.is_some_and(|reported| reported != stores) {
+            return Err("Inconsistent boot container physical stores".into());
         }
+        boot_disks.insert(parent.to_owned());
+        boot_disks.extend(stores);
     }
-
     Ok(boot_disks)
 }
 
@@ -173,12 +209,14 @@ pub fn validate_removable_drive_with_runner<R: DiskCommandRunner>(
     })?;
     let target_dict = parse_plist_dict(&target_bytes, &validated_dev)?;
 
-    let target_parent = target_dict
-        .get("ParentWholeDisk")
+    if target_dict
+        .get("DeviceIdentifier")
         .and_then(|v| v.as_string())
-        .map(strip_partition_to_whole_disk)
-        .unwrap_or_else(|| strip_partition_to_whole_disk(&validated_dev));
-
+        != validated_dev.strip_prefix("/dev/")
+    {
+        return Err("Target identifier changed".into());
+    }
+    let target_parent = checked_parent(&target_dict)?.to_owned();
     if target_parent.is_empty() || target_parent == "disk0" || boot_disks.contains(&target_parent) {
         return Err(format!(
             "Security Firewall Blocked: Device '{}' shares physical/container disk '{}' with macOS boot storage",
@@ -186,18 +224,15 @@ pub fn validate_removable_drive_with_runner<R: DiskCommandRunner>(
         ));
     }
 
-    let mut target_backing: HashSet<String> =
-        extract_apfs_backing_whole_disks_from_dict(&target_dict)
-            .into_iter()
-            .collect();
-    if let Ok(parent_bytes) = runner.diskutil_info_plist(&format!("/dev/{target_parent}")) {
-        if let Ok(parent_dict) = parse_plist_dict(&parent_bytes, &target_parent) {
-            for d in extract_apfs_backing_whole_disks_from_dict(&parent_dict) {
-                target_backing.insert(d);
-            }
-        }
+    let parent = read_parent(runner, &target_parent)?;
+    let target_backing = physical_stores(&parent)?;
+    let reported = physical_stores(&target_dict)?;
+    if (reported.is_some() && reported != target_backing)
+        || (target_dict.contains_key("APFSContainerReference") && target_backing.is_none())
+    {
+        return Err("Inconsistent target physical stores".into());
     }
-
+    let target_backing = target_backing.unwrap_or_default();
     for backing in &target_backing {
         if backing == "disk0" || boot_disks.contains(backing) {
             return Err(format!(
@@ -293,9 +328,27 @@ mod tests {
 
     impl MockDiskRunner {
         fn new() -> Self {
-            Self {
+            let mut runner = Self {
                 responses: HashMap::new(),
+            };
+            for n in 3..=8 {
+                let id = format!("disk{n}");
+                runner.insert_xml(
+                    &format!("/dev/{id}"),
+                    &device_plist(&id, &id, false, true, true, "USB", None),
+                );
             }
+            for (id, store) in [("disk3", "disk0s2"), ("disk5", "disk4s2")] {
+                runner.insert_xml(
+                    &format!("/dev/{id}"),
+                    &root_apfs_synthesized_plist(id, store).replace(&format!("{id}s1s1"), id),
+                );
+            }
+            runner.insert_xml(
+                "/System/Volumes/Data",
+                &root_apfs_synthesized_plist("disk3", "disk0s2"),
+            );
+            runner
         }
 
         fn insert_xml(&mut self, target: &str, xml: &str) {
@@ -378,6 +431,43 @@ mod tests {
 </dict>
 </plist>"#
         )
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn approval_excludes_boot_store(n in 1u8..40, backing in 0u8..24) {
+            let mut runner = MockDiskRunner::new();
+            let boot = root_apfs_synthesized_plist("disk3","disk12s2");
+            for path in ["/","/System/Volumes/Data"] {runner.insert_xml(path,&boot);}
+            runner.insert_xml("/dev/disk3",&boot.replace("disk3s1s1","disk3"));
+            let parent = format!("disk{n}");
+            let id = format!("{parent}s1");
+            if n != 3 {
+                let store = format!("disk{backing}s2");
+                let container = root_apfs_synthesized_plist(&parent,&store)
+                    .replace(&format!("{parent}s1s1"),&parent);
+                runner.insert_xml(&format!("/dev/{parent}"),&container);
+            }
+            runner.insert_xml(&format!("/dev/{id}"),&device_plist(&id,&parent,false,true,true,"USB",None));
+            let ok = validate_removable_drive_with_runner(&runner,&format!("/dev/{id}"),None).is_ok();
+            proptest::prop_assert_eq!(ok,!matches!(n,3|12) && !matches!(backing,0|3|12));
+        }
+    }
+
+    #[test]
+    fn refuses_unresolved_boot_container() {
+        let mut runner = MockDiskRunner::new();
+        runner.insert_xml("/", &root_apfs_synthesized_plist("disk3", "disk0s2"));
+        runner.responses.remove("/dev/disk3");
+        assert!(collect_boot_backing_disks(&runner).is_err());
+        for invalid in [
+            "bad xml".to_string(),
+            root_apfs_synthesized_plist("disk4", "disk0s2"),
+            root_apfs_synthesized_plist("disk3", "disk7s1").replace("disk3s1s1", "disk3"),
+        ] {
+            runner.insert_xml("/dev/disk3", &invalid);
+            assert!(collect_boot_backing_disks(&runner).is_err());
+        }
     }
 
     #[test]

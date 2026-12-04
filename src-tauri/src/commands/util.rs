@@ -625,58 +625,100 @@ pub fn benchmark_transfer_sizes(
     benchmark_multi_size(mount_point, profile)
 }
 
-/// Clean camera & drone hidden metadata files (._*, .DS_Store, .Spotlight-V100, .Trashes)
-#[tauri::command]
-pub async fn clean_camera_ghost_files(mount_point: String) -> Result<GhostCleanResult, String> {
-    tokio::task::spawn_blocking(move || {
-        let canonical_root = crate::security::validate_removable_mount_point(&mount_point)
-            .map_err(|e| anyhow::anyhow!(e))?;
-        if !canonical_root.exists() {
-            return Err(anyhow::anyhow!(
-                "Mount point does not exist: {}",
-                canonical_root.display()
-            ));
-        }
-
-        let mut files_removed = 0usize;
-        let mut bytes_freed = 0u64;
-        let mut cleaned_paths = Vec::new();
-
-        for entry in walkdir::WalkDir::new(&canonical_root)
-            .follow_links(false)
-            .into_iter()
-            .filter_map(|e| e.ok())
+// All lookups and unlinks are relative to an open directory on the pinned volume.
+fn clean_camera_dir(
+    dir: &std::fs::File,
+    path: &Path,
+    dev: u64,
+    level: usize,
+    metadata_tree: bool,
+    result: &mut GhostCleanResult,
+) -> anyhow::Result<()> {
+    use rustix::fs::{self, AtFlags, FileType, Mode, OFlags};
+    use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
+    anyhow::ensure!(level < 256, "Directory nesting limit exceeded");
+    if dir.metadata()?.dev() != dev {
+        return Ok(());
+    }
+    for entry in fs::Dir::read_from(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let bytes = name.to_bytes();
+        if matches!(bytes, b"." | b"..")
+            || bytes.eq_ignore_ascii_case(b".Trashes")
+            || bytes.eq_ignore_ascii_case(b".TemporaryItems")
         {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy();
-
-            let is_ghost_file = name.starts_with("._") || name == ".DS_Store";
-            let is_ghost_dir = name == ".Spotlight-V100"
-                || name == ".Trashes"
-                || name == ".fseventsd"
-                || name == ".TemporaryItems";
-
-            if is_ghost_file && entry.file_type().is_file() {
-                if let Ok(meta) = entry.metadata() {
-                    bytes_freed += meta.len();
+            continue;
+        }
+        let stat = fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        if stat.st_dev as u64 != dev {
+            continue;
+        }
+        let child_path = path.join(std::ffi::OsStr::from_bytes(bytes));
+        match FileType::from_raw_mode(stat.st_mode) {
+            FileType::Directory => {
+                let child = std::fs::File::from(fs::openat(
+                    dir,
+                    name,
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )?);
+                let owned = child.metadata()?;
+                if owned.dev() != dev || owned.ino() != stat.st_ino {
+                    continue;
                 }
-                if std::fs::remove_file(path).is_ok() {
-                    files_removed += 1;
-                    if cleaned_paths.len() < 50 {
-                        cleaned_paths.push(path.to_string_lossy().to_string());
+                let junk = metadata_tree
+                    || (level == 0 && matches!(bytes, b".Spotlight-V100" | b".fseventsd"));
+                clean_camera_dir(&child, &child_path, dev, level + 1, junk, result)?;
+                if junk {
+                    let current = fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+                    if current.st_dev == stat.st_dev && current.st_ino == stat.st_ino {
+                        match fs::unlinkat(dir, name, AtFlags::REMOVEDIR) {
+                            Ok(()) | Err(rustix::io::Errno::NOTEMPTY) => (),
+                            Err(e) => return Err(e.into()),
+                        }
                     }
                 }
-            } else if is_ghost_dir && entry.file_type().is_dir() && path != canonical_root {
-                let _ = std::fs::remove_dir_all(path);
-                files_removed += 1;
             }
+            FileType::RegularFile
+                if metadata_tree || bytes.starts_with(b"._") || bytes == b".DS_Store" =>
+            {
+                fs::unlinkat(dir, name, AtFlags::empty())?;
+                result.files_removed += 1;
+                result.bytes_freed += stat.st_size as u64;
+                if result.cleaned_paths.len() < 50 {
+                    result.cleaned_paths.push(child_path.display().to_string());
+                }
+            }
+            _ => (),
         }
+    }
+    Ok(())
+}
 
-        Ok(GhostCleanResult {
-            files_removed,
-            bytes_freed,
-            cleaned_paths,
-        })
+#[tauri::command]
+pub async fn clean_camera_ghost_files(mount_point: String) -> Result<GhostCleanResult, String> {
+    tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        let dir = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(&mount_point)?;
+        let dev = dir.metadata()?.dev();
+        let root = crate::security::validate_removable_mount_point(&mount_point)
+            .map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(
+            std::fs::symlink_metadata(&root)?.dev() == dev
+                && std::fs::metadata("/Volumes")?.dev() != dev,
+            "Mount changed"
+        );
+        let mut result = GhostCleanResult {
+            files_removed: 0,
+            bytes_freed: 0,
+            cleaned_paths: Vec::new(),
+        };
+        clean_camera_dir(&dir, &root, dev, 0, false, &mut result)?;
+        Ok(result)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1070,5 +1112,40 @@ mod tests {
             "Read speed too low: {}",
             res.seq_read_mb_s
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn camera_cleanup_preserves_excluded_trees() {
+    use std::os::unix::fs::{symlink, MetadataExt};
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    symlink(outside.path(), root.path().join("alias")).unwrap();
+    let mut keep = vec![outside.path().join(".DS_Store")];
+    for name in [".Trashes", ".TemporaryItems"] {
+        let dir = root.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        keep.push(dir.join("._must not delete"));
+    }
+    for file in &keep {
+        std::fs::write(file, b"sentinel").unwrap();
+    }
+    let junk = root.path().join(".DS_Store");
+    std::fs::write(&junk, b"junk").unwrap();
+    let dir = std::fs::File::open(root.path()).unwrap();
+    let dev = dir.metadata().unwrap().dev();
+    let mut result = GhostCleanResult {
+        files_removed: 0,
+        bytes_freed: 0,
+        cleaned_paths: vec![],
+    };
+    clean_camera_dir(&dir, root.path(), dev + 1, 0, false, &mut result).unwrap();
+    assert!(junk.exists());
+    clean_camera_dir(&dir, root.path(), dev, 0, false, &mut result).unwrap();
+    assert_eq!(result.files_removed, 1);
+    assert!(!junk.exists());
+    for file in keep {
+        assert_eq!(std::fs::read(file).unwrap(), b"sentinel");
     }
 }

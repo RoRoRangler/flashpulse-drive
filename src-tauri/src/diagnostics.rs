@@ -4,8 +4,9 @@
 // 2. FTL Pumping Wear-Level Torture Test (Localized Rewrite Thrashing vs Global Static Wear Leveling)
 // 3. Read Disturb & Soft ECC Latency Probe
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::Instant;
@@ -21,6 +22,23 @@ fn unique_probe_name(kind: &str) -> String {
     )
 }
 
+fn create_probe(path: &Path) -> Result<impl std::ops::DerefMut<Target = File> + '_, String> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    Ok(scopeguard::guard(file, move |file| {
+        if let (Ok(owned), Ok(current)) = (file.metadata(), std::fs::symlink_metadata(path)) {
+            if (owned.dev(), owned.ino()) == (current.dev(), current.ino()) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }))
+}
+
 /// Probes write latency jitter by committing 40 micro-burst blocks with hardware sync.
 /// Worn cells trap electrons in the SiO2 tunnel oxide, requiring more ISPP retry pulses
 /// and triggering extreme p95/p99 tail latency (USENIX FAST '12 / Cai & Mutlu).
@@ -32,17 +50,7 @@ pub fn probe_latency_jitter(mount_point: &str) -> Result<LatencyJitterResult, St
 
     let mut latencies_ms = Vec::with_capacity(sample_count);
 
-    // Ensure cleanup of probe file even if errors occur
-    let _cleanup = scopeguard::guard(probe_path.clone(), |p| {
-        let _ = std::fs::remove_file(p);
-    });
-
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&probe_path)
-        .map_err(|e| format!("Failed to create probe file at {:?}: {}", probe_path, e))?;
+    let mut file = create_probe(&probe_path)?;
 
     for _ in 0..sample_count {
         let start = Instant::now();
@@ -129,26 +137,12 @@ pub fn probe_ftl_pumping(
     let mut cycle_speeds = Vec::with_capacity(total_cycles as usize);
     let mut cycle_latencies_ms = Vec::with_capacity(total_cycles as usize);
 
-    // Guaranteed cleanup
-    let _cleanup = scopeguard::guard(probe_path.clone(), |p| {
-        let _ = std::fs::remove_file(p);
-    });
-
+    let mut file = create_probe(&probe_path)?;
     for cycle in 0..total_cycles {
         let start = Instant::now();
-
-        // Rewrite in-place: create exclusively on cycle 0, reopen with O_NOFOLLOW thereafter
-        let mut opts = OpenOptions::new();
-        opts.write(true).custom_flags(libc::O_NOFOLLOW);
-        if cycle == 0 {
-            opts.create_new(true);
-        } else {
-            opts.truncate(true);
-        }
-        let mut file = opts
-            .open(&probe_path)
-            .map_err(|e| format!("Cycle {} open failed: {}", cycle, e))?;
-
+        file.set_len(0)
+            .and_then(|()| file.rewind())
+            .map_err(|e| e.to_string())?;
         file.write_all(&data)
             .map_err(|e| format!("Cycle {} write failed: {}", cycle, e))?;
         file.sync_all()
@@ -237,31 +231,12 @@ pub fn probe_read_disturb(mount_point: &str) -> Result<ReadDisturbResult, String
     let data = vec![0x3c; test_size];
     let read_cycles = 60;
 
-    let _cleanup = scopeguard::guard(probe_path.clone(), |p| {
-        let _ = std::fs::remove_file(p);
-    });
-
-    // Write initial test file
-    {
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&probe_path)
-            .map_err(|e| format!("Failed to create read-disturb probe file: {}", e))?;
-        f.write_all(&data)
-            .map_err(|e| format!("Failed to write probe data: {}", e))?;
-        f.sync_all()
-            .map_err(|e| format!("Failed to sync probe data: {}", e))?;
-    }
-
+    let mut file = create_probe(&probe_path)?;
+    file.write_all(&data)
+        .map_err(|e| format!("Failed to write probe data: {}", e))?;
+    file.sync_all()
+        .map_err(|e| format!("Failed to sync probe data: {}", e))?;
     let mut buf = vec![0u8; test_size];
-    let mut file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&probe_path)
-        .map_err(|e| format!("Failed to open probe file for reading: {}", e))?;
-
     let mut early_speeds = Vec::new();
     let mut late_speeds = Vec::new();
 
@@ -344,4 +319,19 @@ mod tests {
         assert!(res.read_cycles > 0);
         assert!(res.baseline_read_mb_s > 0.0);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn probe_unlinks_only_owned_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("probe");
+    drop(create_probe(&path).unwrap());
+    assert!(!path.exists());
+    let owned = create_probe(&path).unwrap();
+    std::fs::rename(&path, dir.path().join("original")).unwrap();
+    std::fs::write(&path, b"must not delete").unwrap();
+    assert!(create_probe(&path).is_err());
+    drop(owned);
+    assert_eq!(std::fs::read(path).unwrap(), b"must not delete");
 }

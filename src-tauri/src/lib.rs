@@ -177,6 +177,7 @@ pub fn run() {
             commands::format_lab::start_cluster_size_sweep,
             commands::format_lab::stop_cluster_size_sweep,
             commands::format_lab::get_cluster_sweep_status,
+            commands::format_lab::issue_format_approval,
             commands::format_lab::apply_cluster_format,
             commands::format_lab::get_cluster_sweep_history,
             commands::format_lab::delete_cluster_sweep_history,
