@@ -62,27 +62,34 @@ pub fn validate_bsd_partition(dev: &str) -> Result<String, String> {
     Ok(dev.to_string())
 }
 
-/// Sanitize a volume label for FAT/ExFAT filesystem specifications.
-///
-/// Invariant: output length is ALWAYS in `1..=11` and every byte is strictly
-/// ASCII uppercase in `[A-Z0-9_-]`. Empty/all-illegal inputs fall back to `"UNTITLED"`.
-pub fn sanitize_volume_label(label: &str) -> String {
-    let mut out = String::with_capacity(11);
-    for ch in label.chars() {
-        let up = ch.to_ascii_uppercase();
-        if matches!(up, 'A'..='Z' | '0'..='9' | '_' | '-') {
-            out.push(up);
-            if out.len() == 11 {
+fn sanitize_volume_label_buf(bytes: &[u8]) -> ([u8; 11], usize) {
+    let mut buf = [0u8; 11];
+    let mut len = 0usize;
+    for &b in bytes {
+        let up = b.to_ascii_uppercase();
+        if matches!(up, b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-') {
+            buf[len] = up;
+            len += 1;
+            if len == 11 {
                 break;
             }
         }
     }
 
-    if out.is_empty() {
-        "UNTITLED".to_string()
+    if len == 0 {
+        (*b"UNTITLED\0\0\0", 8)
     } else {
-        out
+        (buf, len)
     }
+}
+
+/// Sanitize a volume label for FAT/ExFAT filesystem specifications.
+///
+/// Invariant: output length is ALWAYS in `1..=11` and every byte is strictly
+/// ASCII uppercase in `[A-Z0-9_-]`. Empty/all-illegal inputs fall back to `"UNTITLED"`.
+pub fn sanitize_volume_label(label: &str) -> String {
+    let (buf, len) = sanitize_volume_label_buf(label.as_bytes());
+    String::from_utf8(buf[..len].to_vec()).expect("ASCII volume label")
 }
 
 /// Validate a Time Machine local snapshot identifier against strict date/prefix grammar.
@@ -352,20 +359,13 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(6)]
+    #[kani::unwind(12)]
     fn proof_sanitize_volume_label() {
-        let bytes: [u8; 4] = kani::any();
-        // Restrict to valid ASCII/UTF-8 bytes for tractable string construction in CBMC.
-        for b in bytes {
-            kani::assume(b < 128);
-        }
-        if let Ok(s) = std::str::from_utf8(&bytes) {
-            let out = sanitize_volume_label(s);
-            let out_bytes = out.as_bytes();
-            assert!((1..=11).contains(&out_bytes.len()));
-            for &b in out_bytes {
-                assert!(matches!(b, b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-'));
-            }
+        let bytes: [u8; 8] = kani::any();
+        let (buf, len) = sanitize_volume_label_buf(&bytes);
+        assert!((1..=11).contains(&len));
+        for &b in &buf[..len] {
+            assert!(matches!(b, b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-'));
         }
     }
 }
