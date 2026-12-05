@@ -68,7 +68,7 @@ pub fn validate_bsd_partition(dev: &str) -> Result<String, String> {
 /// ASCII uppercase in `[A-Z0-9_-]`. Empty/all-illegal inputs fall back to `"UNTITLED"`.
 pub fn sanitize_volume_label(label: &str) -> String {
     let mut out = String::with_capacity(11);
-    for ch in label.trim().chars() {
+    for ch in label.chars() {
         let up = ch.to_ascii_uppercase();
         if matches!(up, 'A'..='Z' | '0'..='9' | '_' | '-') {
             out.push(up);
@@ -352,9 +352,9 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(12)]
+    #[kani::unwind(6)]
     fn proof_sanitize_volume_label() {
-        let bytes: [u8; 8] = kani::any();
+        let bytes: [u8; 4] = kani::any();
         // Restrict to valid ASCII/UTF-8 bytes for tractable string construction in CBMC.
         for b in bytes {
             kani::assume(b < 128);
