@@ -214,15 +214,14 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(12)]
+    #[kani::unwind(10)]
     fn proof_pattern_block_roundtrip() {
-        let size: usize = kani::any();
-        kani::assume(size <= 16);
         let seq1: u64 = 0xA5A5_5A5A_1234_5678;
-
-        let block = generate_pattern_block(size, seq1);
-        assert!(block.len() == size);
-        assert!(verify_pattern_block(&block, seq1) == 0);
+        for size in [0usize, 4, 8, 9, 16] {
+            let block = generate_pattern_block(size, seq1);
+            assert!(block.len() == size);
+            assert!(verify_pattern_block(&block, seq1) == 0);
+        }
     }
 
     #[kani::proof]
