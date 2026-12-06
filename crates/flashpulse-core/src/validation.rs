@@ -244,16 +244,23 @@ pub fn validate_https_endpoint(url: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
+fn validate_cluster_size_kb_value(kb: u32) -> Option<u32> {
+    let clamped = kb.clamp(16, 4096);
+    if clamped.is_power_of_two() {
+        Some(clamped)
+    } else {
+        None
+    }
+}
+
 /// Clamp and validate ExFAT cluster size in KB (power-of-two in `16..=4096`).
 pub fn validate_cluster_size_kb(kb: u32) -> Result<u32, String> {
-    let clamped = kb.clamp(16, 4096);
-    if !clamped.is_power_of_two() {
-        return Err(format!(
+    validate_cluster_size_kb_value(kb).ok_or_else(|| {
+        format!(
             "Invalid ExFAT cluster size {} KB: must be a power of two between 16 KB and 4096 KB",
             kb
-        ));
-    }
-    Ok(clamped)
+        )
+    })
 }
 
 /// Strip a BSD partition or APFS snapshot suffix (e.g. `"disk0s2"`, `"/dev/disk0s2"`,
@@ -346,12 +353,12 @@ mod kani_proofs {
     #[kani::unwind(4)]
     fn proof_validate_cluster_size_kb() {
         let kb: u32 = kani::any();
-        match validate_cluster_size_kb(kb) {
-            Ok(res) => {
+        match validate_cluster_size_kb_value(kb) {
+            Some(res) => {
                 assert!((16..=4096).contains(&res));
                 assert!(res.is_power_of_two());
             }
-            Err(_) => {
+            None => {
                 let clamped = kb.clamp(16, 4096);
                 assert!(!clamped.is_power_of_two());
             }
