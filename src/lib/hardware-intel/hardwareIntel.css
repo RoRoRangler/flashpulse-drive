@@ -1,0 +1,1402 @@
+.hardware-intel-card {
+  border-color: rgba(99, 102, 241, 0.2);
+  margin-top: 16px;
+}
+:where(.hardware-intel-card) .intel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+:where(.hardware-intel-card) .intel-sub {
+  font-size: 11px;
+  color: var(--flashpulse-text-muted);
+  margin-top: 2px;
+}
+:where(.hardware-intel-card) .arch-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+:where(.hardware-intel-card) .arch-badge.apple_silicon {
+  color: #60a5fa;
+  background: rgba(59, 130, 246, 0.15);
+  border-color: rgba(59, 130, 246, 0.35);
+}
+:where(.hardware-intel-card) .arch-badge.sd_card {
+  color: #f472b6;
+  background: rgba(236, 72, 153, 0.15);
+  border-color: rgba(236, 72, 153, 0.35);
+}
+:where(.hardware-intel-card) .arch-badge.usb_ssd {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.15);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+:where(.hardware-intel-card) .arch-badge.usb_flash {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.15);
+  border-color: rgba(245, 158, 11, 0.35);
+}
+:where(.hardware-intel-card) .arch-badge.hdd {
+  color: #a78bfa;
+  background: rgba(139, 92, 246, 0.15);
+  border-color: rgba(139, 92, 246, 0.35);
+}
+
+:where(.hardware-intel-card) .spec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+:where(.hardware-intel-card) .spec-cell {
+  background: var(--flashpulse-surface2);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+}
+:where(.hardware-intel-card) .spec-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  color: var(--flashpulse-text-muted);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  display: flex;
+  align-items: center;
+}
+:where(.hardware-intel-card) .spec-val {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--flashpulse-text);
+  margin: 4px 0 2px;
+}
+:where(.hardware-intel-card) .spec-desc {
+  font-size: 10px;
+  color: var(--flashpulse-text-muted);
+  line-height: 1.3;
+}
+
+:where(.hardware-intel-card) .matrix-section {
+  margin-top: 16px;
+  border-top: 1px solid var(--flashpulse-border);
+  padding-top: 14px;
+}
+:where(.hardware-intel-card) .section-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--flashpulse-text-muted);
+  margin-bottom: 10px;
+}
+/* Focused Tier Card */
+:where(.hardware-intel-card) .focused-tier-card {
+  margin-top: 14px;
+  background: var(--fp-bg-subtle);
+  border: 1px solid var(--fp-border-strong);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+:where(.hardware-intel-card) .focused-tier-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+:where(.hardware-intel-card) .focused-tier-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+:where(.hardware-intel-card) .focused-tier-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+:where(.hardware-intel-card) .focused-tier-badge {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: var(--flashpulse-accent);
+  background: rgba(99, 102, 241, 0.18);
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(99, 102, 241, 0.3);
+}
+:where(.hardware-intel-card) .bus-ceiling-pill {
+  font-size: 10px;
+  font-family: ui-monospace, monospace;
+  color: #cbd5e1;
+  background: var(--fp-bg-subtle);
+  padding: 2px 7px;
+  border-radius: 4px;
+}
+:where(.hardware-intel-card) .focused-tier-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: #f8fafc;
+  margin: 0;
+}
+:where(.hardware-intel-card) .focused-tier-tech {
+  font-size: 11px;
+  color: var(--flashpulse-text-muted);
+  margin: 0;
+}
+:where(.hardware-intel-card) .btn-toggle-comparison {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--flashpulse-accent);
+  background: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  border-radius: 6px;
+  padding: 5px 10px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+:where(.hardware-intel-card) .btn-toggle-comparison:hover {
+  background: rgba(99, 102, 241, 0.22);
+  color: #fff;
+}
+:where(.hardware-intel-card) .focused-tier-speeds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+:where(.hardware-intel-card) .speed-stat-box {
+  background: var(--fp-bg-subtle);
+  border: 1px solid var(--fp-border-strong);
+  border-radius: 8px;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+:where(.hardware-intel-card) .speed-stat-box.measured {
+  background: rgba(34, 197, 94, 0.06);
+  border-color: rgba(34, 197, 94, 0.25);
+}
+:where(.hardware-intel-card) .speed-stat-label {
+  font-size: 10px;
+  color: var(--flashpulse-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+:where(.hardware-intel-card) .speed-stat-val {
+  font-size: 14px;
+  font-weight: 700;
+}
+:where(.hardware-intel-card) .speed-stat-val.read { color: var(--flashpulse-accent); }
+:where(.hardware-intel-card) .speed-stat-val.write { color: var(--flashpulse-green); }
+:where(.hardware-intel-card) .speed-stat-val.measured { color: #4ade80; }
+:where(.hardware-intel-card) .measured-sub {
+  font-size: 10px;
+  color: var(--flashpulse-text-muted);
+}
+:where(.hardware-intel-card) .speed-bar-mini {
+  height: 4px;
+  background: var(--fp-bg-subtle);
+  border-radius: 2px;
+  overflow: hidden;
+  margin-top: 2px;
+}
+:where(.hardware-intel-card) .speed-fill {
+  height: 100%;
+  border-radius: 2px;
+}
+:where(.hardware-intel-card) .speed-fill.read { background: var(--flashpulse-accent); }
+:where(.hardware-intel-card) .speed-fill.write { background: var(--flashpulse-green); }
+:where(.hardware-intel-card) .comparison-accordion-body {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--fp-border-strong);
+}
+:where(.hardware-intel-card) .section-subtitle {
+  font-size: 10px;
+  color: var(--flashpulse-text-muted);
+  margin-bottom: 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+:where(.hardware-intel-card) .matrix-table-wrapper {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  padding-bottom: 6px;
+}
+:where(.hardware-intel-card) .matrix-table {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  min-width: 560px;
+}
+:where(.hardware-intel-card) .matrix-head-row {
+  display: grid;
+  grid-template-columns: 2fr 1.3fr 1.3fr 1.1fr;
+  padding: 6px 10px;
+  color: var(--flashpulse-text-muted);
+  font-weight: 700;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  border-bottom: 1px solid var(--flashpulse-border);
+}
+:where(.hardware-intel-card) .matrix-row {
+  display: grid;
+  grid-template-columns: 2fr 1.3fr 1.3fr 1.1fr;
+  padding: 7px 10px;
+  border-radius: 6px;
+  align-items: center;
+  background: var(--fp-bg-subtle);
+  border: 1px solid transparent;
+}
+:where(.hardware-intel-card) .matrix-row.current-row {
+  background: rgba(99, 102, 241, 0.14);
+  border-color: rgba(99, 102, 241, 0.5);
+}
+:where(.hardware-intel-card) .tier-name-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+:where(.hardware-intel-card) .current-indicator {
+  font-size: 9px;
+  font-weight: 800;
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.3);
+  padding: 1px 6px;
+  border-radius: 4px;
+  align-self: flex-start;
+  letter-spacing: 0.04em;
+}
+:where(.hardware-intel-card) .tier-title {
+  font-weight: 600;
+  color: var(--flashpulse-text);
+}
+:where(.hardware-intel-card) .tier-tech {
+  font-size: 10px;
+  color: var(--flashpulse-text-muted);
+}
+:where(.hardware-intel-card) .tier-speed-col {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+:where(.hardware-intel-card) .speed-bar-wrapper {
+  flex: 1;
+  height: 6px;
+  background: var(--fp-bg-subtle);
+  border-radius: 3px;
+  overflow: hidden;
+}
+:where(.hardware-intel-card) .speed-bar {
+  height: 100%;
+  border-radius: 3px;
+}
+:where(.hardware-intel-card) .speed-bar.read {
+  background: var(--flashpulse-accent);
+}
+:where(.hardware-intel-card) .speed-bar.write {
+  background: var(--flashpulse-green);
+}
+:where(.hardware-intel-card) .speed-text {
+  font-size: 11px;
+  font-weight: 600;
+  min-width: 50px;
+  text-align: right;
+}
+:where(.hardware-intel-card) .tier-bus-col {
+  color: var(--flashpulse-text-muted);
+  font-size: 10px;
+}
+:where(.hardware-intel-card) .font-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Explainers Section */
+:where(.hardware-intel-card) .explainers-section {
+  margin-top: 16px;
+  border-top: 1px solid var(--flashpulse-border);
+  padding-top: 14px;
+}
+:where(.hardware-intel-card) .explainer-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+:where(.hardware-intel-card) .explainer-tab-btn {
+  background: var(--flashpulse-surface2);
+  border: 1px solid var(--flashpulse-border);
+  color: var(--flashpulse-text-muted);
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+:where(.hardware-intel-card) .explainer-tab-btn:hover {
+  color: var(--flashpulse-text);
+  border-color: var(--fp-border-strong);
+}
+:where(.hardware-intel-card) .explainer-tab-btn.active {
+  background: rgba(99, 102, 241, 0.18);
+  color: #a5b4fc;
+  border-color: rgba(99, 102, 241, 0.5);
+}
+:where(.hardware-intel-card) .explainer-content-box {
+  background: var(--flashpulse-surface2);
+  border: 1px solid var(--fp-border-strong);
+  border-radius: 8px;
+  padding: 16px;
+}
+:where(.hardware-intel-card) .explainer-body h4 {
+  margin: 0 0 8px 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #fff;
+}
+:where(.hardware-intel-card) .explainer-body p {
+  margin: 0 0 12px 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #cbd5e1;
+}
+:where(.hardware-intel-card) .insight-bullet {
+  background: var(--fp-bg-subtle);
+  border-left: 3px solid var(--flashpulse-accent);
+  padding: 8px 12px;
+  border-radius: 0 6px 6px 0;
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--flashpulse-text);
+}
+
+/* Infographics & Schematics Styling */
+:where(.hardware-intel-card) .infographic-card {
+  background: rgba(15, 17, 26, 0.85);
+  border: 1px solid rgba(99, 102, 241, 0.25);
+  border-radius: 10px;
+  padding: 14px;
+  margin: 12px 0;
+}
+:where(.hardware-intel-card) .infographic-title {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-weight: 700;
+  color: #a5b4fc;
+  margin-bottom: 12px;
+}
+
+/* Charge Pump Schematic */
+:where(.hardware-intel-card) .schematic-flow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+:where(.hardware-intel-card) .flow-stage {
+  background: var(--fp-bg-subtle);
+  border: 1px solid var(--fp-border-strong);
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  position: relative;
+}
+:where(.hardware-intel-card) .stage-tag {
+  font-size: 9px;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: #94a3b8;
+  margin-bottom: 6px;
+}
+:where(.hardware-intel-card) .stage-sub {
+  font-size: 9px;
+  color: var(--flashpulse-text-muted);
+  margin-top: 6px;
+}
+:where(.hardware-intel-card) .voltage-badge {
+  font-size: 14px;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 6px;
+  margin: 6px 0;
+}
+:where(.hardware-intel-card) .voltage-badge.in {
+  background: rgba(34, 197, 94, 0.15);
+  color: #22c55e;
+  border: 1px solid rgba(34, 197, 94, 0.3);
+}
+:where(.hardware-intel-card) .multiplier-box {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+}
+:where(.hardware-intel-card) .mult-step {
+  font-size: 10px;
+  padding: 2px 4px;
+  background: var(--fp-bg-subtle);
+  border-radius: 4px;
+  color: #cbd5e1;
+}
+:where(.hardware-intel-card) .mult-step.high {
+  background: rgba(239, 68, 68, 0.15);
+  color: #f87171;
+  font-weight: 700;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+:where(.hardware-intel-card) .tunneling-visual {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0;
+}
+:where(.hardware-intel-card) .tunnel-gate, :where(.hardware-intel-card) .tunnel-trap {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+:where(.hardware-intel-card) .tunnel-gate {
+  background: rgba(99, 102, 241, 0.2);
+  color: #a5b4fc;
+}
+:where(.hardware-intel-card) .tunnel-barrier {
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px dashed rgba(245, 158, 11, 0.4);
+  border-radius: 4px;
+  padding: 6px 4px;
+  min-height: 48px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  position: relative;
+  overflow: hidden;
+}
+:where(.hardware-intel-card) .barrier-label {
+  font-size: 8px;
+  color: #f59e0b;
+  display: block;
+  line-height: 1;
+  margin-bottom: 4px;
+}
+:where(.hardware-intel-card) .electron-stream {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+  margin-bottom: 2px;
+}
+:where(.hardware-intel-card) .electron {
+  font-size: 10px;
+  font-weight: 800;
+  color: #60a5fa;
+  will-change: transform, opacity;
+  animation: electronJump 1.4s infinite ease-in-out;
+}
+:where(.hardware-intel-card) .electron:nth-child(2) { animation-delay: 0.47s; }
+:where(.hardware-intel-card) .electron:nth-child(3) { animation-delay: 0.93s; }
+
+@keyframes electronJump {
+  0%, 100% { transform: translateY(0) scale(1);   opacity: 0.35; }
+  50%       { transform: translateY(-5px) scale(1.15); opacity: 1; }
+}
+
+:where(.hardware-intel-card) .tunnel-trap {
+  background: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+}
+:where(.hardware-intel-card) .heat-meter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  padding: 4px 10px;
+  border-radius: 6px;
+  margin: 6px 0;
+}
+:where(.hardware-intel-card) .heat-val {
+  font-size: 12px;
+  font-weight: 800;
+  color: #f87171;
+}
+
+/* Voltage Comparison Grid (SLC vs TLC) */
+:where(.hardware-intel-card) .voltage-comparison-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+:where(.hardware-intel-card) .voltage-col {
+  background: var(--fp-bg-subtle);
+  border: 1px solid var(--fp-border-strong);
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+}
+:where(.hardware-intel-card) .col-header {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 10px;
+}
+:where(.hardware-intel-card) .col-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+}
+:where(.hardware-intel-card) .col-sub {
+  font-size: 10px;
+  color: var(--flashpulse-text-muted);
+}
+:where(.hardware-intel-card) .voltage-ladder {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+}
+:where(.hardware-intel-card) .v-level {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+}
+:where(.hardware-intel-card) .v-gap {
+  text-align: center;
+  font-size: 9px;
+  color: #64748b;
+  padding: 8px 0;
+  font-style: italic;
+}
+:where(.hardware-intel-card) .slc .state-1 {
+  background: rgba(34, 197, 94, 0.15);
+  color: #22c55e;
+  border: 1px solid rgba(34, 197, 94, 0.3);
+}
+:where(.hardware-intel-card) .slc .state-0 {
+  background: rgba(59, 130, 246, 0.15);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.3);
+}
+:where(.hardware-intel-card) .tlc .v-level {
+  background: var(--fp-bg-subtle);
+  color: #cbd5e1;
+  border-left: 3px solid #6366f1;
+}
+:where(.hardware-intel-card) .tlc .tlc-0 { border-color: #ef4444; color: #f87171; }
+:where(.hardware-intel-card) .tlc .tlc-1 { border-color: #f97316; }
+:where(.hardware-intel-card) .tlc .tlc-2 { border-color: #f59e0b; }
+:where(.hardware-intel-card) .tlc .tlc-3 { border-color: #eab308; }
+:where(.hardware-intel-card) .tlc .tlc-4 { border-color: #84cc16; }
+:where(.hardware-intel-card) .tlc .tlc-5 { border-color: #22c55e; }
+:where(.hardware-intel-card) .tlc .tlc-6 { border-color: #06b6d4; }
+:where(.hardware-intel-card) .tlc .tlc-7 { border-color: #3b82f6; }
+:where(.hardware-intel-card) .col-footer {
+  margin-top: 10px;
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+/* Write Cliff SVG Graph */
+:where(.hardware-intel-card) .write-cliff-graph {
+  width: 100%;
+  margin: 8px 0;
+}
+:where(.hardware-intel-card) .cliff-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* Block Grid Visual */
+:where(.hardware-intel-card) .block-grid-visual {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+:where(.hardware-intel-card) .block-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 10px;
+}
+:where(.hardware-intel-card) .legend-chip.clean { color: #22c55e; }
+:where(.hardware-intel-card) .legend-chip.used { color: #f59e0b; }
+:where(.hardware-intel-card) .legend-chip.bad { color: #ef4444; }
+:where(.hardware-intel-card) .legend-chip.spare { color: #a855f7; }
+:where(.hardware-intel-card) .blocks-container {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+  gap: 5px;
+}
+:where(.hardware-intel-card) .flash-block {
+  height: 32px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+}
+:where(.hardware-intel-card) .flash-block.clean {
+  background: rgba(34, 197, 94, 0.15);
+  color: #22c55e;
+  border: 1px solid rgba(34, 197, 94, 0.3);
+}
+:where(.hardware-intel-card) .flash-block.used {
+  background: rgba(245, 158, 11, 0.15);
+  color: #f59e0b;
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+:where(.hardware-intel-card) .flash-block.bad {
+  background: rgba(239, 68, 68, 0.2);
+  color: #ef4444;
+  border: 1px solid rgba(239, 68, 68, 0.5);
+  animation: blinkBad 1.5s infinite;
+}
+:where(.hardware-intel-card) .flash-block.spare {
+  background: rgba(168, 85, 247, 0.15);
+  color: #c084fc;
+  border: 1px dashed rgba(168, 85, 247, 0.4);
+}
+@keyframes blinkBad {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+/* Asymmetry Diagram (TRIM) */
+:where(.hardware-intel-card) .asymmetry-diagram {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 10px 0;
+}
+:where(.hardware-intel-card) .asym-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+:where(.hardware-intel-card) .asym-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+}
+:where(.hardware-intel-card) .box-visual.page {
+  background: rgba(34, 197, 94, 0.15);
+  color: #22c55e;
+  border: 1px solid rgba(34, 197, 94, 0.4);
+  padding: 8px 16px;
+  border-radius: 6px;
+  font-weight: 800;
+  font-size: 13px;
+}
+:where(.hardware-intel-card) .box-visual.block {
+  background: rgba(239, 68, 68, 0.15);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  padding: 14px 24px;
+  border-radius: 8px;
+  font-weight: 800;
+  font-size: 14px;
+}
+:where(.hardware-intel-card) .asym-arrow {
+  font-size: 11px;
+  font-weight: 700;
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.1);
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+:where(.hardware-intel-card) .asym-desc {
+  font-size: 10px;
+  color: var(--flashpulse-text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(.hardware-intel-card) .electron,
+  :where(.hardware-intel-card) .flash-block.defective {
+    animation: none !important;
+  }
+}
+
+/* ── SD Card Controller ROM & Bunnie Huang Silicon Forensics ── */
+:where(.hardware-intel-card) .cid-rom-card {
+  margin: 14px 0 6px;
+  padding: 16px 18px 14px;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.08) 0%, rgba(15, 23, 42, 0.65) 100%);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-radius: 12px;
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+}
+:where(.hardware-intel-card) .cid-rom-card.verified {
+  border-color: rgba(34, 197, 94, 0.35);
+  background: linear-gradient(135deg, rgba(34, 197, 94, 0.06) 0%, rgba(15, 23, 42, 0.65) 100%);
+}
+:where(.hardware-intel-card) .cid-rom-card.caution {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.08) 0%, rgba(15, 23, 42, 0.65) 100%);
+}
+:where(.hardware-intel-card) .cid-rom-card.danger {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.1) 0%, rgba(15, 23, 42, 0.7) 100%);
+}
+
+:where(.hardware-intel-card) .cid-rom-card::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0; height: 2px;
+  background: linear-gradient(90deg, transparent, rgba(245, 158, 11, 0.7), transparent);
+  border-radius: 2px 2px 0 0;
+}
+:where(.hardware-intel-card) .cid-rom-card.verified::before {
+  background: linear-gradient(90deg, transparent, rgba(34, 197, 94, 0.7), transparent);
+}
+:where(.hardware-intel-card) .cid-rom-card.danger::before {
+  background: linear-gradient(90deg, transparent, rgba(239, 68, 68, 0.8), transparent);
+}
+
+:where(.hardware-intel-card) .cid-rom-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+:where(.hardware-intel-card) .cid-rom-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+:where(.hardware-intel-card) .cid-rom-icon { font-size: 22px; line-height: 1; margin-top: 2px; }
+:where(.hardware-intel-card) .cid-rom-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #f8fafc;
+  letter-spacing: 0.01em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+:where(.hardware-intel-card) .explain-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  cursor: help;
+}
+:where(.hardware-intel-card) .cid-rom-sub {
+  font-size: 11px;
+  color: var(--flashpulse-text-muted);
+  margin-top: 3px;
+  line-height: 1.4;
+}
+
+:where(.hardware-intel-card) .cid-authenticity-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+:where(.hardware-intel-card) .cid-authenticity-badge.green {
+  background: rgba(34, 197, 94, 0.16);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+}
+:where(.hardware-intel-card) .cid-authenticity-badge.yellow {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+:where(.hardware-intel-card) .cid-authenticity-badge.red {
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+}
+:where(.hardware-intel-card) .badge-tells {
+  font-size: 10px;
+  opacity: 0.85;
+  font-weight: 600;
+}
+
+:where(.hardware-intel-card) .cid-summary-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  margin-bottom: 12px;
+  line-height: 1.45;
+}
+:where(.hardware-intel-card) .cid-summary-banner.green {
+  background: rgba(34, 197, 94, 0.08);
+  border: 1px solid rgba(34, 197, 94, 0.22);
+  color: #dcfce7;
+}
+:where(.hardware-intel-card) .cid-summary-banner.yellow {
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.22);
+  color: #fef3c7;
+}
+:where(.hardware-intel-card) .cid-summary-banner.red {
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: #fee2e2;
+}
+:where(.hardware-intel-card) .cid-summary-text { flex: 1; min-width: 0; }
+:where(.hardware-intel-card) .cid-research-btn {
+  background: var(--fp-bg-subtle);
+  border: 1px solid var(--fp-border-strong);
+  color: #f1f5f9;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+}
+:where(.hardware-intel-card) .cid-research-btn:hover {
+  background: var(--fp-bg-subtle);
+  border-color: var(--fp-border-strong);
+  transform: translateY(-1px);
+}
+
+:where(.hardware-intel-card) .cid-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+:where(.hardware-intel-card) .cid-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  background: var(--fp-bg-subtle);
+  border-radius: 8px;
+  border: 1px solid var(--fp-border-strong);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+:where(.hardware-intel-card) .cid-cell:hover {
+  border-color: rgba(245, 158, 11, 0.3);
+  background: var(--fp-bg-subtle);
+}
+:where(.hardware-intel-card) .cid-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(245, 158, 11, 0.7);
+}
+:where(.hardware-intel-card) .cid-val {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f8fafc;
+  line-height: 1.25;
+}
+:where(.hardware-intel-card) .cid-manufacturer { color: #fbbf24; }
+:where(.hardware-intel-card) .cid-cpu          { color: #a5b4fc; }
+:where(.hardware-intel-card) .cid-mono         { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11.5px; color: #cbd5e1; }
+:where(.hardware-intel-card) .cid-speed        { color: #67e8f9; }
+:where(.hardware-intel-card) .cid-tier         { color: #34d399; }
+:where(.hardware-intel-card) .cid-retention    { color: #f472b6; }
+:where(.hardware-intel-card) .cid-sub {
+  font-size: 9.5px;
+  color: var(--flashpulse-text-muted);
+  line-height: 1.35;
+  margin-top: 1px;
+}
+:where(.hardware-intel-card) .cid-sub code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 9px;
+  background: var(--fp-bg-subtle);
+  padding: 1px 3px;
+  border-radius: 3px;
+}
+
+/* Tells drawer */
+:where(.hardware-intel-card) .cid-tells-drawer {
+  background: var(--fp-bg-subtle);
+  border: 1px solid var(--fp-border-strong);
+  border-radius: 10px;
+  margin-bottom: 10px;
+  overflow: hidden;
+}
+:where(.hardware-intel-card) .cid-tells-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: transparent;
+  border: none;
+  color: #f1f5f9;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s ease;
+}
+:where(.hardware-intel-card) .cid-tells-toggle:hover {
+  background: var(--fp-bg-subtle);
+}
+:where(.hardware-intel-card) .toggle-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+:where(.hardware-intel-card) .toggle-icon { font-size: 16px; }
+:where(.hardware-intel-card) .toggle-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+:where(.hardware-intel-card) .toggle-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 9999px;
+}
+:where(.hardware-intel-card) .toggle-badge.green { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
+:where(.hardware-intel-card) .toggle-badge.yellow { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
+:where(.hardware-intel-card) .toggle-badge.red { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+:where(.hardware-intel-card) .toggle-arrow {
+  font-size: 11px;
+  color: var(--flashpulse-text-muted);
+  font-weight: 600;
+}
+
+:where(.hardware-intel-card) .cid-tells-content {
+  padding: 0 14px 14px;
+  border-top: 1px solid var(--fp-border-strong);
+}
+:where(.hardware-intel-card) .tells-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+:where(.hardware-intel-card) .tell-item {
+  padding: 8px 10px;
+  background: var(--fp-bg-subtle);
+  border-radius: 6px;
+  border-left: 3px solid #64748b;
+}
+:where(.hardware-intel-card) .tell-item.passed {
+  border-left-color: #22c55e;
+}
+:where(.hardware-intel-card) .tell-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #f1f5f9;
+}
+:where(.hardware-intel-card) .tell-status-icon { font-size: 12px; line-height: 1; }
+:where(.hardware-intel-card) .tell-desc {
+  font-size: 11px;
+  color: var(--flashpulse-text-muted);
+  margin-top: 3px;
+  line-height: 1.35;
+}
+
+:where(.hardware-intel-card) .cid-intel-quote {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: rgba(99, 102, 241, 0.08);
+  border: 1px solid rgba(99, 102, 241, 0.2);
+  border-radius: 8px;
+}
+:where(.hardware-intel-card) .quote-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+:where(.hardware-intel-card) .quote-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #c7d2fe;
+}
+:where(.hardware-intel-card) .quote-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(99, 102, 241, 0.25);
+  color: #a5b4fc;
+}
+:where(.hardware-intel-card) .quote-text {
+  font-size: 11px;
+  color: #cbd5e1;
+  line-height: 1.45;
+  margin: 0;
+}
+
+:where(.hardware-intel-card) .cid-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--flashpulse-text-muted);
+  opacity: 0.75;
+  margin-top: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+:where(.hardware-intel-card) .cid-footer code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 9.5px;
+}
+
+:where(.hardware-intel-card) .cid-loading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #fbbf24;
+  opacity: 0.85;
+}
+:where(.hardware-intel-card) .cid-loading-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  font-size: 12px;
+  color: #fbbf24;
+}
+:where(.hardware-intel-card) .cid-spinner {
+  display: inline-block;
+  width: 12px; height: 12px;
+  border: 2px solid rgba(245, 158, 11, 0.25);
+  border-top-color: #f59e0b;
+  border-radius: 50%;
+  animation: cid-spin 0.7s linear infinite;
+}
+:where(.hardware-intel-card) .cid-spinner.large {
+  width: 18px;
+  height: 18px;
+  border-width: 2.5px;
+}
+@keyframes cid-spin { to { transform: rotate(360deg); } }
+
+:where(.hardware-intel-card) .cid-error {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.08);
+  border-radius: 8px;
+  border: 1px solid rgba(239, 68, 68, 0.2);
+}
+:where(.hardware-intel-card) .cid-empty {
+  padding: 16px;
+  text-align: center;
+  color: var(--flashpulse-text-muted);
+  font-size: 12px;
+  font-style: italic;
+}
+
+/* CSD & Bus Speed Matrix Styles */
+:where(.hardware-intel-card) .csd-register-panel, :where(.hardware-intel-card) .bus-matrix-panel {
+  margin-top: 14px;
+  background: var(--fp-bg-subtle);
+  border: 1px solid var(--fp-border-strong);
+  border-radius: 10px;
+  padding: 14px;
+}
+
+:where(.hardware-intel-card) .panel-header-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+:where(.hardware-intel-card) .csd-badge {
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.15);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+:where(.hardware-intel-card) .csd-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+  margin: 0;
+}
+
+:where(.hardware-intel-card) .csd-struct {
+  font-size: 10px;
+  color: #94a3b8;
+  margin-left: auto;
+}
+
+:where(.hardware-intel-card) .csd-hex-strip {
+  background: var(--fp-bg-subtle);
+  padding: 6px 10px;
+  border-radius: 6px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+  border: 1px solid var(--fp-border-strong);
+}
+
+:where(.hardware-intel-card) .hex-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+  font-family: monospace;
+}
+
+:where(.hardware-intel-card) .hex-dump {
+  font-size: 11px;
+  color: #38bdf8;
+  font-family: monospace;
+  letter-spacing: 0.08em;
+  word-break: break-all;
+}
+
+:where(.hardware-intel-card) .csd-fields-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+:where(.hardware-intel-card) .csd-field {
+  background: var(--fp-bg-subtle);
+  padding: 8px 10px;
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+:where(.hardware-intel-card) .cf-label {
+  font-size: 9.5px;
+  color: #94a3b8;
+}
+
+:where(.hardware-intel-card) .cf-val {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+:where(.hardware-intel-card) .cf-val.status-ok { color: #22c55e; }
+:where(.hardware-intel-card) .cf-val.status-bad { color: #ef4444; }
+
+:where(.hardware-intel-card) .csd-counterfeit-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: rgba(34, 197, 94, 0.1);
+  border: 1px solid rgba(34, 197, 94, 0.25);
+  font-size: 11px;
+  color: #86efac;
+}
+
+:where(.hardware-intel-card) .csd-counterfeit-banner.danger {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: #fca5a5;
+}
+
+:where(.hardware-intel-card) .bus-table-wrap {
+  overflow-x: auto;
+}
+
+:where(.hardware-intel-card) .bus-specs-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10.5px;
+}
+
+:where(.hardware-intel-card) .bus-specs-table th {
+  text-align: left;
+  padding: 6px 8px;
+  color: #94a3b8;
+  border-bottom: 1px solid var(--fp-border-strong);
+  font-weight: 700;
+  font-size: 9.5px;
+  text-transform: uppercase;
+}
+
+:where(.hardware-intel-card) .bus-specs-table td {
+  padding: 6px 8px;
+  color: #cbd5e1;
+  border-bottom: 1px solid var(--fp-border-strong);
+}
+
+:where(.hardware-intel-card) .bus-specs-table tr.highlight-mode {
+  background: rgba(56, 189, 248, 0.12);
+}
+
+:where(.hardware-intel-card) .bus-specs-table tr.highlight-mode td {
+  color: #ffffff;
+}
+
+:where(.hardware-intel-card) .rate-cell {
+  font-weight: 700;
+  font-family: monospace;
+  color: #38bdf8 !important;
+}
+
+:where(.hardware-intel-card) .use-cell {
+  color: #94a3b8;
+}
+
+/* Diagnostic Panels Extensions */
+:where(.hardware-intel-card) .csd-register-panel.alert-panel {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.04);
+}
+
+:where(.hardware-intel-card) .text-emerald { color: #34d399 !important; }
+:where(.hardware-intel-card) .text-amber { color: #fbbf24 !important; }
+
+:where(.hardware-intel-card) .modulo-test-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+:where(.hardware-intel-card) .modulo-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  background: #0a0e1a;
+  border: 1px solid var(--fp-border-strong);
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+:where(.hardware-intel-card) .modulo-item.corrupt {
+  border-color: rgba(239, 68, 68, 0.4);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+:where(.hardware-intel-card) .m-lba { color: #cbd5e1; font-family: monospace; font-weight: 600; }
+:where(.hardware-intel-card) .m-arrow { color: #64748b; font-size: 10px; }
+:where(.hardware-intel-card) .m-target { color: #38bdf8; }
+:where(.hardware-intel-card) .modulo-item.corrupt .m-target { color: #f87171; }
+
+:where(.hardware-intel-card) .m-badge {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  text-transform: uppercase;
+}
+
+:where(.hardware-intel-card) .m-badge.safe {
+  background: rgba(34, 197, 94, 0.15);
+  color: #22c55e;
+}
+
+:where(.hardware-intel-card) .m-badge.corrupt {
+  background: rgba(239, 68, 68, 0.2);
+  color: #ef4444;
+}
+
+:where(.hardware-intel-card) .cid-evidence-btn {
+  margin-top: 6px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #38bdf8;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 3px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: inline-block;
+}
+
+:where(.hardware-intel-card) .cid-evidence-btn:hover {
+  background: rgba(56, 189, 248, 0.25);
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.2);
+}
+
+:where(.hardware-intel-card) .explainer-evidence-btn {
+  margin-top: 14px;
+  background: rgba(99, 102, 241, 0.15);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  color: #a5b4fc;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: inline-block;
+}
+
+:where(.hardware-intel-card) .explainer-evidence-btn:hover {
+  background: rgba(99, 102, 241, 0.3);
+  color: #ffffff;
+  box-shadow: 0 0 16px rgba(99, 102, 241, 0.25);
+}
+
+:where(.hardware-intel-card) button:focus-visible {
+  outline: 2px solid var(--fp-accent-text);
+  outline-offset: 3px;
+}
