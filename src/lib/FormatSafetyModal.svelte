@@ -228,8 +228,29 @@
     }
   });
 
+  let dialog: HTMLElement | undefined;
+  function manageFocus(node: HTMLElement) {
+    const previous = document.activeElement;
+    dialog = node;
+    node.focus();
+    return { destroy() {
+      dialog = undefined;
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    }};
+  }
+
   function handleKeyDown(e: KeyboardEvent) {
-    if (!open) return;
+    if (!open || !dialog) return;
+    if (e.key === "Tab") {
+      const controls = Array.from(dialog.querySelectorAll<HTMLElement>(
+        'button, input, select, textarea, a[href], [tabindex]'
+      )).filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length);
+      const index = controls.indexOf(document.activeElement as HTMLElement);
+      if (index < 0 || (e.shiftKey ? index === 0 : index === controls.length - 1)) {
+        e.preventDefault();
+        (controls[e.shiftKey ? controls.length - 1 : 0] ?? dialog).focus();
+      }
+    }
     // Prevent accidental dismiss while disk is actively formatting
     if (e.key === "Escape" && modalPhase !== 'formatting') {
       e.preventDefault();
@@ -335,6 +356,8 @@
     <button
       type="button"
       class="backdrop-scrim"
+      tabindex="-1"
+      disabled={modalPhase === "formatting"}
       aria-label="Close Format Safety modal"
       onclick={() => { if (modalPhase !== 'formatting') onClose(); }}
     ></button>
@@ -344,6 +367,7 @@
       class:formatting={modalPhase === 'formatting'}
       class:success={modalPhase === 'success'}
       class:error={modalPhase === 'error'}
+      use:manageFocus
       role="dialog"
       aria-modal="true"
       aria-labelledby="format-engine-title"
@@ -914,7 +938,7 @@
     position: relative;
     z-index: 1;
     background: var(--fp-surface-elevated, #11141a);
-    border: 1px solid rgba(220, 38, 38, 0.38);
+    border: 1px solid var(--fp-format-danger-border);
     border-radius: 14px;
     width: 600px;
     max-width: 94vw;
@@ -927,15 +951,15 @@
   }
 
   .modal-card.formatting {
-    border-color: rgba(8, 145, 178, 0.45);
+    border-color: var(--fp-format-progress-border);
   }
 
   .modal-card.success {
-    border-color: rgba(22, 163, 74, 0.5);
+    border-color: var(--fp-format-success-border);
   }
 
   .modal-card.error {
-    border-color: rgba(220, 38, 38, 0.5);
+    border-color: var(--fp-format-danger-border);
   }
 
   @keyframes modalScale {
@@ -954,17 +978,17 @@
 
   .modal-card:not(.formatting):not(.success):not(.error) .modal-header {
     background: rgba(220, 38, 38, 0.08);
-    border-bottom-color: rgba(220, 38, 38, 0.22);
+    border-bottom-color: var(--fp-format-danger-border);
   }
 
   .modal-card.formatting .modal-header {
     background: rgba(8, 145, 178, 0.08);
-    border-bottom-color: rgba(8, 145, 178, 0.22);
+    border-bottom-color: var(--fp-format-progress-border);
   }
 
   .modal-card.success .modal-header {
     background: rgba(22, 163, 74, 0.08);
-    border-bottom-color: rgba(22, 163, 74, 0.25);
+    border-bottom-color: var(--fp-format-success-border);
   }
 
   .shield-pulse {
@@ -972,7 +996,7 @@
     height: 40px;
     border-radius: 10px;
     background: rgba(220, 38, 38, 0.16);
-    border: 1px solid rgba(220, 38, 38, 0.4);
+    border: 1px solid var(--fp-format-danger-border);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -982,20 +1006,20 @@
 
   .modal-card.formatting .shield-pulse {
     background: rgba(8, 145, 178, 0.15);
-    border-color: rgba(8, 145, 178, 0.35);
+    border-color: var(--fp-format-progress-border);
     color: var(--fp-cyan, #38bdf8);
   }
 
   .modal-card.success .shield-pulse {
     background: rgba(22, 163, 74, 0.18);
-    border-color: rgba(22, 163, 74, 0.4);
+    border-color: var(--fp-format-success-border);
     color: var(--fp-green, #10b981);
   }
 
   .header-spinner {
     width: 18px;
     height: 18px;
-    border: 2px solid rgba(8, 145, 178, 0.3);
+    border: 2px solid var(--fp-format-progress-border);
     border-top-color: var(--fp-cyan, #38bdf8);
     border-radius: 50%;
     animation: spin 0.8s linear infinite;
@@ -1055,7 +1079,7 @@
     align-items: flex-start;
     gap: 10px;
     background: rgba(220, 38, 38, 0.12);
-    border: 1px solid rgba(220, 38, 38, 0.45);
+    border: 1px solid var(--fp-format-danger-border);
     border-radius: 10px;
     padding: 12px 14px;
     color: var(--fp-text, #fecaca);
@@ -1130,7 +1154,7 @@
   .drive-val-code.unverified {
     color: var(--fp-red, #fca5a5);
     background: rgba(220, 38, 38, 0.14);
-    border: 1px solid rgba(220, 38, 38, 0.4);
+    border: 1px solid var(--fp-format-danger-border);
   }
 
   .drive-val-highlight {
@@ -1192,7 +1216,7 @@
 
   .volume-label-input {
     background: var(--fp-surface, rgba(0, 0, 0, 0.5));
-    border: 1px solid rgba(8, 145, 178, 0.4);
+    border: 1px solid var(--fp-format-progress-border);
     border-radius: 6px;
     color: var(--fp-cyan, #38bdf8);
     font-family: monospace;
@@ -1257,7 +1281,7 @@
 
   .preset-chip:hover {
     background: rgba(8, 145, 178, 0.14);
-    border-color: rgba(8, 145, 178, 0.35);
+    border-color: var(--fp-format-progress-border);
     color: var(--fp-text-strong, #fff);
   }
 
@@ -1272,7 +1296,7 @@
     display: flex;
     gap: 12px;
     background: rgba(220, 38, 38, 0.09);
-    border: 1px solid rgba(220, 38, 38, 0.28);
+    border: 1px solid var(--fp-format-danger-border);
     border-radius: 8px;
     padding: 12px 14px;
     align-items: flex-start;
@@ -1322,7 +1346,7 @@
     align-items: center;
     gap: 8px;
     background: rgba(8, 145, 178, 0.09);
-    border: 1px solid rgba(8, 145, 178, 0.28);
+    border: 1px solid var(--fp-format-progress-border);
     border-radius: 8px;
     padding: 10px 12px;
     font-size: 11px;
@@ -1336,7 +1360,7 @@
     flex-direction: column;
     gap: 10px;
     background: var(--fp-surface, rgba(15, 23, 42, 0.45));
-    border: 1px solid rgba(220, 38, 38, 0.3);
+    border: 1px solid var(--fp-format-danger-border);
     border-radius: 10px;
     padding: 14px;
     position: relative;
@@ -1380,7 +1404,7 @@
   }
 
   .triple-check-item.passed {
-    border-color: rgba(22, 163, 74, 0.38);
+    border-color: var(--fp-format-success-border);
     background: rgba(22, 163, 74, 0.07);
   }
 
@@ -1414,7 +1438,7 @@
   .step-badge.badge-active {
     background: rgba(22, 163, 74, 0.18);
     color: var(--fp-green, #34d399);
-    border-color: rgba(22, 163, 74, 0.4);
+    border-color: var(--fp-format-success-border);
   }
 
   .step-content {
@@ -1479,7 +1503,7 @@
 
   .progress-bar-card {
     background: var(--fp-surface, rgba(15, 23, 42, 0.6));
-    border: 1px solid rgba(8, 145, 178, 0.28);
+    border: 1px solid var(--fp-format-progress-border);
     border-radius: 10px;
     padding: 14px;
     display: flex;
@@ -1603,7 +1627,7 @@
   .step-spinner {
     width: 12px;
     height: 12px;
-    border: 2px solid rgba(8, 145, 178, 0.3);
+    border: 2px solid var(--fp-format-progress-border);
     border-top-color: var(--fp-cyan, #38bdf8);
     border-radius: 50%;
     animation: spin 0.8s linear infinite;
@@ -1785,7 +1809,7 @@
 
   .cinema-recommendation-note {
     background: rgba(22, 163, 74, 0.1);
-    border: 1px solid rgba(22, 163, 74, 0.28);
+    border: 1px solid var(--fp-format-success-border);
     border-radius: 8px;
     padding: 10px 12px;
     font-size: 12px;
@@ -1804,7 +1828,7 @@
     display: flex;
     gap: 12px;
     background: rgba(220, 38, 38, 0.1);
-    border: 1px solid rgba(220, 38, 38, 0.3);
+    border: 1px solid var(--fp-format-danger-border);
     border-radius: 8px;
     padding: 12px;
     align-items: flex-start;
@@ -1928,7 +1952,7 @@
     align-items: center;
     gap: 6px;
     background: rgba(8, 145, 178, 0.14);
-    border: 1px solid rgba(8, 145, 178, 0.35);
+    border: 1px solid var(--fp-format-progress-border);
     color: var(--fp-cyan, #38bdf8);
     font-size: 13px;
     font-weight: 600;
@@ -1994,7 +2018,7 @@
   /* Verified Speed Hero Card */
   .verified-speed-hero-card {
     background: var(--fp-surface, rgba(15, 23, 42, 0.9));
-    border: 1px solid rgba(22, 163, 74, 0.4);
+    border: 1px solid var(--fp-format-success-border);
     border-radius: 12px;
     padding: 16px;
     display: flex;
@@ -2103,7 +2127,7 @@
     font-weight: 800;
     color: var(--fp-green, #10b981);
     background: rgba(22, 163, 74, 0.16);
-    border: 1px solid rgba(22, 163, 74, 0.4);
+    border: 1px solid var(--fp-format-success-border);
     padding: 2px 8px;
     border-radius: 4px;
     margin-left: auto;
@@ -2192,13 +2216,13 @@
 
   .modal-evo-net-badge.gain {
     background: rgba(22, 163, 74, 0.18);
-    border: 1px solid rgba(22, 163, 74, 0.4);
+    border: 1px solid var(--fp-format-success-border);
     color: var(--fp-green, #34d399);
   }
 
   .modal-evo-net-badge.neutral {
     background: rgba(8, 145, 178, 0.14);
-    border: 1px solid rgba(8, 145, 178, 0.3);
+    border: 1px solid var(--fp-format-progress-border);
     color: var(--fp-cyan, #38bdf8);
   }
 

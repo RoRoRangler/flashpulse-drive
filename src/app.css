@@ -4,6 +4,9 @@
 
 :root,
 :root[data-theme="dark"] {
+  --fp-format-success-border: #4ade80;
+  --fp-format-progress-border: #38bdf8;
+  --fp-format-danger-border: #fb7185;
   /* Core macOS Dark Mode Semantic Tokens */
   --fp-bg: transparent;
   --fp-bg-canvas: rgba(13, 17, 26, 0.95);
@@ -141,6 +144,9 @@
 }
 
 :root[data-theme="light"] {
+  --fp-format-success-border: #15803d;
+  --fp-format-progress-border: #0369a1;
+  --fp-format-danger-border: #be123c;
   --fp-bg: transparent;
   --fp-bg-canvas: rgba(244, 246, 250, 0.96);
   --fp-bg-sidebar: rgba(235, 240, 247, 0.88);

@@ -20,12 +20,16 @@ BLUE='\033[0;34m'
 NC='\033[0m'
 
 SKIP_VERIFY=false
+TARGET="${TAURI_TARGET:-}"
+if [[ "${UNIVERSAL:-false}" == true ]]; then TARGET=universal-apple-darwin; fi
 
 usage() {
   cat <<'EOF'
 Usage: ./scripts/build-dmg.sh [OPTIONS]
 
 Options:
+  --target TRIPLE  Build for the specified Tauri target (default: TAURI_TARGET)
+  --universal      Build both macOS architectures (equivalent to UNIVERSAL=true)
   --skip-verify    Skip running ./scripts/verify-all.sh before bundling
   -h, --help       Show this help message and exit
 
@@ -40,6 +44,12 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --target)
+      [[ -n "${2:-}" && "$2" != -* ]] || { usage >&2; exit 2; }
+      TARGET="$2"
+      shift 2
+      ;;
+    --universal) TARGET=universal-apple-darwin; shift ;;
     --skip-verify)
       SKIP_VERIFY=true
       shift
@@ -77,6 +87,8 @@ fi
 
 BUILD_ARGS=(tauri build --bundles app,dmg)
 
+if [[ -n "$TARGET" ]]; then BUILD_ARGS+=(--target "$TARGET"); fi
+
 NOTARIZE=false
 if [[ "${APPLE_SIGNING_IDENTITY:-}" == "Apple Development:"* ]]; then
   echo "Warning: macOS Gatekeeper and notarytool require a Developer ID Application certificate for public distribution outside the Mac App Store. Skipping notarization." >&2
@@ -94,12 +106,14 @@ fi
 npx "${BUILD_ARGS[@]}"
 
 DMG_DIR=""
-if compgen -G "$REPO_ROOT/target/release/bundle/dmg/*.dmg" >/dev/null 2>&1; then
-  DMG_DIR="$REPO_ROOT/target/release/bundle/dmg"
-elif compgen -G "$REPO_ROOT/src-tauri/target/release/bundle/dmg/*.dmg" >/dev/null 2>&1; then
-  DMG_DIR="$REPO_ROOT/src-tauri/target/release/bundle/dmg"
-else
-  echo -e "${RED}[ERROR] No .dmg file found in target/release/bundle/dmg/ or src-tauri/target/release/bundle/dmg/.${NC}" >&2
+for dir in {target,src-tauri/target}/${TARGET:+"$TARGET/"}release/bundle/dmg {target,src-tauri/target}/release/bundle/dmg; do
+  if compgen -G "$dir/*.dmg" >/dev/null; then
+    DMG_DIR="$REPO_ROOT/$dir"
+    break
+  fi
+done
+if [[ -z "$DMG_DIR" ]]; then
+  echo "No DMG found for target ${TARGET:-host}" >&2
   exit 1
 fi
 

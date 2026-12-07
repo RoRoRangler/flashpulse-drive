@@ -18,7 +18,7 @@ FlashPulse Drive is engineered as a high-integrity, local-first macOS storage an
 FlashPulse Drive operates under a zero-implicit-trust architecture:
 
 1. **APFS Physical-Store & Boot-Disk Firewall**:
-   - Destructive operations, low-level diagnostics, and partition sweeps include hardcoded guardrails preventing accidental targeting of the active macOS root volume (`/`), `/System/Volumes/Data`, or any synthesized APFS container and its `APFSPhysicalStores` backing disks.
+   - The format guard refuses boot disks backing `/` or `/System/Volumes/Data` and rejects unresolved or inconsistent APFS physical-store information. Formatting requires a single-use backend approval token scoped to the operation and target. The backend checks the exit status of `diskutil unmount` and revalidates the BSD device and stable identity before invoking the formatter.
    - Cross-volume forensic recovery operations validate `file_type().is_file()`, `!is_symlink()`, and `st_dev` attributes to ensure file carving and recovery sweeps never cross volume mount boundaries or corrupt unrelated file systems.
 
 2. **Zero `chmod 666` & Least-Privilege IPC**:

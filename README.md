@@ -188,7 +188,7 @@ Contributions exploring a `LinuxDiskCommandRunner` implementation are welcome â€
 1. **Prerequisites**: Node.js 20+, Rust stable (plus optional `nightly` + `miri` / `cargo-kani`), macOS 13+ (Xcode Command Line Tools).
 2. **Install Dependencies**:
    ```bash
-   npm install
+   npm ci
    ```
 3. **Browser Development Mode (Mock Backend)**:
    ```bash

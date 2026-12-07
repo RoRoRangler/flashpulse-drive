@@ -508,11 +508,12 @@ fn benchmark_cluster_performance(
     // Check available disk space to prevent out-of-space error on smaller drives/test disks
     let avail = crate::commands::util::get_available_bytes(Path::new(mount_point));
     if avail < target_bytes + 2 * 1024 * 1024 {
-        if avail > 12 * 1024 * 1024 {
+        const MIN_FREE_MIB: u64 = 16;
+        if avail >= MIN_FREE_MIB * 1024 * 1024 {
             target_bytes = (avail.saturating_sub(4 * 1024 * 1024)).min(target_bytes);
         } else {
             return Err(format!(
-                "Insufficient free space on {} (only {:.1} MB available). Need at least 15 MB free.",
+                "Insufficient free space on {} (only {:.1} MiB available). Need at least {MIN_FREE_MIB} MiB free.",
                 mount_point,
                 avail as f64 / (1024.0 * 1024.0)
             ));

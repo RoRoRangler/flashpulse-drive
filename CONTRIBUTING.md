@@ -22,7 +22,7 @@ By participating in this project, you agree to abide by our [CODE_OF_CONDUCT.md]
    ```bash
    git clone https://github.com/RoRoRangler/flashpulse-drive.git
    cd flashpulse-drive
-   npm install
+   npm ci
    ```
 
 3. **Running in Development**:
