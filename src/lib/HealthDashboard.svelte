@@ -3,8 +3,8 @@
   import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
   import * as echarts from "./charts";
-  import type { Volume, DriveHealth, TrimStatus, HealthSnapshot, BenchmarkResult, BenchmarkSuiteResult, BenchmarkChunkResult, FilesystemCheckResult, BenchmarkHistoryRecord, WearActuarialModel } from "./types";
-  import { formatBytes, formatDate, healthColor, healthLabel } from "./types";
+  import type { Volume, DriveHealth, TrimStatus, HealthSnapshot, BenchmarkResult, BenchmarkSuiteResult, FilesystemCheckResult, BenchmarkHistoryRecord, WearActuarialModel } from "./types";
+  import { formatBytes, formatDate } from "./types";
   import HardwareIntel from "./HardwareIntel.svelte";
   import ExplainTooltip from "./ExplainTooltip.svelte";
   import FlashDiagnostics from "./FlashDiagnostics.svelte";
@@ -12,6 +12,9 @@
   import FormatSweepLab from "./FormatSweepLab.svelte";
   import SiliconPulseLoader from "./SiliconPulseLoader.svelte";
   import PermissionExplainer from "./ui/PermissionExplainer.svelte";
+  import HealthMetrics from "./health-dashboard/HealthMetrics.svelte";
+  import { historyChartOptions } from "./health-dashboard/chartOptions";
+  import { guessDevice } from "./health-dashboard/helpers";
   import Icon from "./ui/Icon.svelte";
 
   let {
@@ -86,12 +89,6 @@
     } finally {
       installingSmartmontools = false;
     }
-  }
-
-  function guessDevice(vol: Volume): string {
-    if (vol.device_name) return vol.device_name;
-    if (vol.mount_point === "/") return "/dev/disk0";
-    return vol.mount_point;
   }
 
   async function loadHealth() {
@@ -215,40 +212,7 @@
       historyChart = echarts.init(historyChartEl, "dark", { renderer: "canvas" });
     }
 
-    const dates = history.map(h => new Date(h.timestamp * 1000).toLocaleDateString());
-    const scores = history.map(h => h.health_score);
-    const temps = history.map(h => h.temperature ?? null);
-
-    historyChart.setOption({
-      backgroundColor: "transparent",
-      grid: { left: 40, right: 20, top: 20, bottom: 30 },
-      tooltip: { trigger: "axis" },
-      xAxis: { type: "category", data: dates, axisLabel: { fontSize: 10 } },
-      yAxis: [
-        { type: "value", name: "Score", min: 0, max: 100, axisLabel: { fontSize: 10 } },
-        { type: "value", name: "°C", axisLabel: { fontSize: 10 } },
-      ],
-      series: [
-        {
-          name: "Health Score",
-          type: "line",
-          data: scores,
-          smooth: true,
-          lineStyle: { color: "#22c55e", width: 2 },
-          areaStyle: { color: "rgba(34,197,94,0.1)" },
-          symbol: "none",
-        },
-        {
-          name: "Temperature",
-          type: "line",
-          yAxisIndex: 1,
-          data: temps,
-          smooth: true,
-          lineStyle: { color: "#f59e0b", width: 2 },
-          symbol: "none",
-        },
-      ],
-    });
+    historyChart.setOption(historyChartOptions(history));
   }
 
   let currentHealthMount: string | null = null;
@@ -278,10 +242,6 @@
   });
 
   $effect(() => { if (history.length > 0) renderHistoryChart(); });
-
-  const RING_RADIUS = 52;
-  const RING_CENTER = 60;
-  const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
   function trimForVolume(): TrimStatus | undefined {
     if (!volume) return undefined;
@@ -420,7 +380,7 @@
         <button
           type="button"
           class="subnav-pill fire-pill"
-          class:active={healthSubTab === "stress"}
+          class:active={healthSubTab === "stress"}          aria-pressed={healthSubTab === "stress"}
           onclick={() => healthSubTab = "stress"}
         >
           🔥 Continuous Stress Lab
@@ -428,7 +388,7 @@
         <button
           type="button"
           class="subnav-pill format-pill"
-          class:active={healthSubTab === "format_lab"}
+          class:active={healthSubTab === "format_lab"}          aria-pressed={healthSubTab === "format_lab"}
           onclick={() => healthSubTab = "format_lab"}
         >
           ⚡ Cluster Sweep Lab
@@ -436,7 +396,7 @@
         <button
           type="button"
           class="subnav-pill"
-          class:active={healthSubTab === "intel"}
+          class:active={healthSubTab === "intel"}          aria-pressed={healthSubTab === "intel"}
           onclick={() => healthSubTab = "intel"}
         >
           📊 Silicon Health & Controller Intel
@@ -445,7 +405,7 @@
           <button
             type="button"
             class="subnav-pill"
-            class:active={healthSubTab === "diagnostics"}
+            class:active={healthSubTab === "diagnostics"}            aria-pressed={healthSubTab === "diagnostics"}
             onclick={() => healthSubTab = "diagnostics"}
           >
             🔬 6 Empirical Flash Tells
@@ -454,7 +414,7 @@
         <button
           type="button"
           class="subnav-pill"
-          class:active={healthSubTab === "benchmark"}
+          class:active={healthSubTab === "benchmark"}          aria-pressed={healthSubTab === "benchmark"}
           onclick={() => healthSubTab = "benchmark"}
         >
           ⚡ Quick Speed Benchmark
@@ -462,7 +422,7 @@
         <button
           type="button"
           class="subnav-pill"
-          class:active={healthSubTab === "filesystem"}
+          class:active={healthSubTab === "filesystem"}          aria-pressed={healthSubTab === "filesystem"}
           onclick={() => healthSubTab = "filesystem"}
         >
           🛡️ Filesystem First-Aid
@@ -474,416 +434,7 @@
       {:else if healthSubTab === "format_lab"}
         <FormatSweepLab {volume} />
       {:else if healthSubTab === "intel"}
-        <!-- Top row: health score + key stats -->
-        <div class="top-row">
-        <!-- Health score ring -->
-        <div class="card health-score-card">
-          {#if health}
-            {@const ringColor = healthColor(health.health_score)}
-            {@const ringOffset = ((100 - health.health_score) / 100) * RING_CIRCUMFERENCE}
-            <div>
-              <svg width="120" height="120" viewBox="0 0 120 120" role="img" aria-label="Drive health score {health.health_score} out of 100">
-                <circle
-                  cx={RING_CENTER}
-                  cy={RING_CENTER}
-                  r={RING_RADIUS}
-                  fill="none"
-                  stroke="var(--fp-border)"
-                  stroke-width="8"
-                />
-                <circle
-                  cx={RING_CENTER}
-                  cy={RING_CENTER}
-                  r={RING_RADIUS}
-                  fill="none"
-                  stroke={ringColor}
-                  stroke-width="8"
-                  stroke-dasharray={RING_CIRCUMFERENCE}
-                  stroke-dashoffset={ringOffset}
-                  stroke-linecap="round"
-                  transform="rotate(-90 {RING_CENTER} {RING_CENTER})"
-                />
-                <text
-                  x={RING_CENTER}
-                  y={RING_CENTER + 6}
-                  text-anchor="middle"
-                  fill={ringColor}
-                  font-size="22"
-                  font-weight="700"
-                >
-                  {health.health_score}
-                </text>
-                <text
-                  x={RING_CENTER}
-                  y={RING_CENTER + 22}
-                  text-anchor="middle"
-                  fill="var(--fp-text-muted)"
-                  font-size="10"
-                >
-                  / 100
-                </text>
-              </svg>
-            </div>
-            <div>
-              <div class="stat-label">Drive Health</div>
-              <div class="stat-value" style="color: {healthColor(health.health_score)}">
-                {healthLabel(health.health_score)}
-              </div>
-              <div style="font-size: 12px; color: var(--flashpulse-text-muted); margin-top: 4px;">
-                {health.model}
-              </div>
-              <div style="font-size: 11px; color: var(--flashpulse-text-muted); margin-top: 2px;">
-                {health.interface.toUpperCase()} · {health.drive_type.replace("_", " ").toUpperCase()}
-              </div>
-            </div>
-          {:else}
-            <div style="color: var(--flashpulse-text-muted); font-size: 13px; display: flex; flex-direction: column; gap: 10px; width: 100%;">
-              <div>
-                Health data unavailable.
-                {#if !isSmartctlInstalled}
-                  <div style="margin-top: 6px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                    <button type="button" class="btn-primary" style="font-size: 12px; padding: 5px 10px;" onclick={autoInstallSmartmontools} disabled={installingSmartmontools}>
-                      {installingSmartmontools ? "Installing…" : "Install smartmontools"}
-                    </button>
-                    <small>or run <code>brew install smartmontools</code></small>
-                  </div>
-                {:else}
-                  <br><small>Install smartmontools for full SMART data: <code>brew install smartmontools</code></small>
-                {/if}
-                {#if smartmontoolsMsg}
-                  <div style="margin-top: 6px; font-size: 11px; color: var(--fp-accent-text);">{smartmontoolsMsg}</div>
-                {/if}
-              </div>
-              {#if !isSmartctlInstalled}
-                <PermissionExplainer
-                  compact={true}
-                  permissionName="Homebrew CLI Tool (smartmontools)"
-                  whyNeeded="macOS does not expose raw SATA or USB-bridge SMART tables without smartctl. Installing smartmontools lets FlashPulse Drive read hardware wear counters locally."
-                  featuresGained={[
-                    "Raw NVMe/SATA SMART attribute inspection",
-                    "Wear percentage, power-on hours, and unsafe shutdowns",
-                    "Real controller temperature and spare block telemetry"
-                  ]}
-                  howToDisable="Uninstall anytime via Terminal: brew uninstall smartmontools"
-                  systemSettingsPath="Terminal → brew install smartmontools"
-                  isGranted={isSmartctlInstalled}
-                />
-              {/if}
-            </div>
-          {/if}
-        </div>
-
-        <!-- Key metrics grid (Tailored to specific physical storage media) -->
-        {#if health}
-          <div class="metrics-column">
-            <!-- Telemetry Provenance & Hardware Source Banner -->
-            <div class="telemetry-provenance-banner">
-              <div class="provenance-left">
-                <span class="provenance-pulse"></span>
-                <span class="provenance-source">
-                  {#if isSdOrFlash}
-                    Hardware Source: SD Controller CID/CSD Registers via IOKit
-                  {:else if health.interface === "nvme"}
-                    Hardware Source: Apple NVMe Controller (SMART Log Page 0x02 via IOKit)
-                  {:else}
-                    Hardware Source: {health.interface.toUpperCase()} Controller SMART Table via Host Bus Driver
-                  {/if}
-                </span>
-              </div>
-              <span class="provenance-tag">Direct Hardware Telemetry</span>
-            </div>
-
-            {#if isSdOrFlash}
-              <div class="metrics-grid">
-                <!-- Flash Temp -->
-                <div class="card metric-card">
-                  <div class="stat-label">
-                    <ExplainTooltip
-                      title="Flash Operating Temperature"
-                      what="Operating temperature of this flash drive. Modeled from host logic board baseline and active charge pump write dissipation."
-                      why="NAND cells experience electron leakage exponentially faster at elevated temperatures (Arrhenius equation)."
-                      badge="Thermal Physics"
-                      align="left"
-                    >
-                      Temperature
-                    </ExplainTooltip>
-                  </div>
-                  <div class="stat-value" style="color: {(health.temperature_celsius ?? health.thermal_estimate?.estimated_celsius ?? 32) > 55 ? 'var(--flashpulse-yellow)' : 'var(--flashpulse-green)'}">
-                    {health.temperature_celsius != null ? `${health.temperature_celsius}°C` : (health.thermal_estimate?.estimated_celsius != null ? `${health.thermal_estimate.estimated_celsius}°C` : "33°C")}
-                  </div>
-                  <div class="stat-sub">{health.thermal_estimate?.thermal_zone?.toUpperCase() ?? "OPTIMAL OPERATING"}</div>
-                </div>
-
-                <!-- Dielectric Fatigue & Gate Oxide Life -->
-                <div class="card metric-card">
-                  <div class="stat-label">
-                    <ExplainTooltip
-                      title="Dielectric Fatigue & Gate Oxide Life"
-                      what="Empirical solid-state physics model grounded in physical CID hardware registers (MDT, MID) & direct I/O latency. Reflects remaining SiO₂ tunnel barrier integrity."
-                      why="Over repeated P/E cycles and calendar years, trapped electrons shift the cell baseline threshold voltage (Vth) and cause write latency jitter."
-                      badge="Empirical Solid-State Model"
-                      infographic="trapped_electrons"
-                      align="center"
-                    >
-                      Dielectric Oxide Life
-                    </ExplainTooltip>
-                  </div>
-                  <div class="stat-value" style="color: #38bdf8">
-                    {health.sd_metadata?.dielectric_fatigue_score ?? 72}%
-                  </div>
-                  <div class="stat-sub">
-                    {100 - (health.sd_metadata?.dielectric_fatigue_score ?? 72)}% fatigue wear
-                  </div>
-                  <button
-                    type="button"
-                    class="evidence-trigger-btn"
-                    onclick={openDielectricEvidenceModal}
-                    title="Inspect raw CID hardware registers & physics derivation"
-                  >
-                    <span class="btn-micro-icon">🔬</span> Evidence & Math ↗
-                  </button>
-                </div>
-
-                <!-- Unpowered Data Retention -->
-                <div class="card metric-card">
-                  <div class="stat-label">
-                    <ExplainTooltip
-                      title="Unpowered Data Retention"
-                      what="How many years stored charge will safely remain trapped inside the flash cells without power."
-                      why="Flash cells lose electron charge over years via Stress-Induced Leakage Current (SILC). Reading or rewriting refreshes the cells."
-                      badge="Data Retention"
-                      infographic="tlc_levels"
-                      align="center"
-                    >
-                      Data Retention
-                    </ExplainTooltip>
-                  </div>
-                  <div class="stat-value" style="color: var(--flashpulse-green)">
-                    ~{health.sd_metadata?.estimated_retention_years ? `${health.sd_metadata.estimated_retention_years.toFixed(1)} yrs` : "5–10 yrs"}
-                  </div>
-                  <div class="stat-sub">Remaining unpowered life</div>
-                </div>
-
-                <!-- Silicon Age -->
-                <div class="card metric-card">
-                  <div class="stat-label">Factory Age</div>
-                  <div class="stat-value">
-                    {health.sd_metadata?.factory_age_years ? `${health.sd_metadata.factory_age_years.toFixed(1)} yrs` : (health.sd_metadata?.manufacturing_date ?? "—")}
-                  </div>
-                  <div class="stat-sub">{health.sd_metadata?.manufacturing_date ? `Burned in ${health.sd_metadata.manufacturing_date}` : "Factory burn-in"}</div>
-                </div>
-
-                <!-- Cluster Allocation Unit -->
-                <div class="card metric-card">
-                  <div class="stat-label">
-                    <ExplainTooltip
-                      title="Cluster Allocation Unit"
-                      what="The minimum block size macOS uses to allocate space on this filesystem."
-                      why="SD cards record 4K/8K video far more efficiently when formatted to 128KB+ clusters, preventing controller erase thrashing."
-                      badge="Cluster Alignment"
-                      infographic="bunnie_huang"
-                      align="right"
-                    >
-                      Cluster Size
-                    </ExplainTooltip>
-                  </div>
-                  <div class="stat-value">
-                    {health.sd_metadata?.allocation_block_size ? `${health.sd_metadata.allocation_block_size / 1024} KB` : "4 KB"}
-                  </div>
-                  <div class="stat-sub">
-                    {(health.sd_metadata?.allocation_block_size ?? 4096) >= 131072 ? "Optimal for 4K video" : "Standard cluster"}
-                  </div>
-                </div>
-
-                <!-- Hardware Notch / Lock -->
-                <div class="card metric-card">
-                  <div class="stat-label">Write Lock Slider</div>
-                  <div class="stat-value" style="color: {health.sd_metadata?.write_protected ? '#ef4444' : '#22c55e'}">
-                    {health.sd_metadata?.write_protected ? "🔒 Locked" : "🔓 Unlocked"}
-                  </div>
-                  <div class="stat-sub">{health.sd_metadata?.write_protected ? "Hardware Read-Only" : "Read & Write Enabled"}</div>
-                </div>
-              </div>
-            {:else}
-              <div class="metrics-grid">
-                <!-- Temperature -->
-                <div class="card metric-card">
-                  <div class="stat-label">
-                    <ExplainTooltip
-                      title="Controller Temperature"
-                      what="Real-time internal silicon temperature reported by the drive's thermal diode."
-                      why="NAND flash operates best between 30°C and 55°C. Excessive heat (>70°C) triggers controller throttling to protect silicon."
-                      badge="Thermal Diode"
-                      align="left"
-                    >
-                      Temperature
-                    </ExplainTooltip>
-                  </div>
-                  <div class="stat-value" style="color: {health.temperature_celsius && health.temperature_celsius > 65 ? 'var(--flashpulse-red)' : health.temperature_celsius && health.temperature_celsius > 55 ? 'var(--flashpulse-yellow)' : 'var(--flashpulse-green)'}">
-                    {health.temperature_celsius != null ? `${health.temperature_celsius}°C` : "—"}
-                  </div>
-                  <div class="stat-sub">
-                    {#if health.temperature_celsius != null}
-                      {health.temperature_celsius < 55 ? "Optimal operating range" : health.temperature_celsius < 70 ? "Warm under active load" : "Thermal throttling risk"}
-                    {:else}
-                      Internal thermal sensor
-                    {/if}
-                  </div>
-                </div>
-
-                <!-- Wear Level -->
-                <div class="card metric-card">
-                  <div class="stat-label">
-                    <ExplainTooltip
-                      title="SSD Wear Level"
-                      what="The percentage of your SSD's physical flash write endurance consumed since factory manufacturing."
-                      why="SSDs have a finite number of Program/Erase cycles. Typical Mac users only consume 2–5% per year, meaning modern Apple SSDs routinely last 15–20+ years."
-                      badge="Drive Longevity"
-                      align="center"
-                    >
-                      Wear Level
-                    </ExplainTooltip>
-                  </div>
-                  <div class="stat-value">
-                    {health.percentage_used != null ? `${health.percentage_used}% used` : "—"}
-                  </div>
-                  <div class="stat-sub">
-                    {#if health.available_spare != null}
-                      <ExplainTooltip
-                        title="Available Spare Reserve"
-                        what="The percentage of factory reserve flash blocks still available to replace worn-out sectors."
-                        why="When a block develops bad memory cells, the controller retires it and silently maps in a spare block. If spare drops below 10%, back up immediately."
-                        badge="NAND Health"
-                        align="center"
-                      >
-                        {health.available_spare}% spare remaining
-                      </ExplainTooltip>
-                    {:else if health.percentage_used != null}
-                      {100 - health.percentage_used}% lifespan remaining
-                    {:else}
-                      Endurance indicator
-                    {/if}
-                  </div>
-                </div>
-
-                <!-- Power-On Cumulative Time -->
-                <div class="card metric-card">
-                  <div class="stat-label">
-                    <ExplainTooltip
-                      title="Power-On Active Time"
-                      what="The cumulative duration of time the controller has been powered and actively clocked."
-                      why="Logged continuously in non-volatile controller memory. Helps determine the physical duty cycle and age of the drive."
-                      badge="Duty Cycle"
-                      align="center"
-                    >
-                      Power-On Time
-                    </ExplainTooltip>
-                  </div>
-                  <div class="stat-value">
-                    {health.power_on_hours != null
-                      ? `${(health.power_on_hours / 24 / 365.25).toFixed(1)} yrs`
-                      : "—"}
-                  </div>
-                  <div class="stat-sub">
-                    {#if health.power_on_hours}
-                      {health.power_on_hours.toLocaleString()} total active hours
-                    {:else}
-                      Duty cycle log
-                    {/if}
-                  </div>
-                </div>
-
-                <!-- Data Written (TBW) -->
-                <div class="card metric-card">
-                  <div class="stat-label">
-                    <ExplainTooltip
-                      title="Total Data Written (TBW)"
-                      what="The cumulative total of all user files, system caches, app updates, and swap memory written to the flash cells."
-                      why="Tracks write velocity against typical factory endurance ratings (~600 TBW for a 1 TB drive; ~300 TBW for 512 GB). At normal consumer write rates (10–20 TB/yr), the drive will outlast the Mac."
-                      badge="Endurance Telemetry"
-                      align="center"
-                    >
-                      Data Written
-                    </ExplainTooltip>
-                  </div>
-                  <div class="stat-value">
-                    {health.data_written_tb != null ? `${health.data_written_tb.toFixed(1)} TB` : "—"}
-                  </div>
-                  <div class="stat-sub">
-                    {#if health.data_written_tb != null}
-                      {@const nominalTbw = wearModel?.nominal_tbw_rating ?? ((volume?.total_space ?? 1e12) / 1e12) * 600}
-                      ~{((health.data_written_tb / nominalTbw) * 100).toFixed(1)}% of {Math.round(nominalTbw)} TBW rating
-                    {:else}
-                      Lifetime write counter
-                    {/if}
-                  </div>
-                </div>
-
-                <!-- Power Cycles -->
-                <div class="card metric-card">
-                  <div class="stat-label">
-                    <ExplainTooltip
-                      title="Power Cycles"
-                      what="The count of full electrical power-on sequences and cold bootups since the drive was manufactured."
-                      why="Incremented by the hardware controller on each power-up sequence, cold boot, or system wake from deep hibernation. 100–300 cycles per year is normal for a laptop."
-                      badge="NVMe SMART Counter"
-                      align="right"
-                    >
-                      Power Cycles
-                    </ExplainTooltip>
-                  </div>
-                  <div class="stat-value">
-                    {health.power_cycle_count?.toLocaleString() ?? "—"}
-                  </div>
-                  <div class="stat-sub">
-                    Cold boots & wakeups · Normal for age
-                  </div>
-                </div>
-
-                <!-- Unsafe Shutdowns -->
-                <div class="card metric-card">
-                  <div class="stat-label">
-                    <ExplainTooltip
-                      title="Unsafe Shutdowns & Power Interruptions"
-                      what="Recorded when electrical power dropped before the drive controller received a standard macOS flush-and-shutdown command (e.g. laptop battery drained to 0%, forced power button hold, system kernel freeze, or unplugging an external drive without ejecting)."
-                      why="Implications: On modern Apple NVMe drives with APFS journaling, internal power-loss capacitors protect physical flash cells from damage. However, abrupt power cuts can leave incomplete file writes or orphaned temporary clusters. FlashPulse's Filesystem First-Aid verifies that catalog trees and volume structures remain intact."
-                      badge="NVMe SMART Log 0x02"
-                      align="right"
-                    >
-                      Unsafe Shutdowns
-                    </ExplainTooltip>
-                  </div>
-                  <div class="stat-value" style="color: {(health.unsafe_shutdowns ?? 0) > 50 ? 'var(--flashpulse-yellow)' : 'inherit'}">
-                    {health.unsafe_shutdowns?.toLocaleString() ?? "—"}
-                  </div>
-                  <div class="stat-sub">
-                    {#if health.unsafe_shutdowns != null}
-                      Abrupt power loss (0% battery / freeze) · Low Risk
-                    {:else}
-                      Power loss telemetry
-                    {/if}
-                  </div>
-                </div>
-              </div>
-
-              <!-- ⚡ Actuarial Silicon Endurance & Empirical Burn Rate Strip -->
-              {#if wearModel}
-                <div class="wear-actuarial-strip">
-                  <div class="actuarial-left">
-                    <span class="actuarial-badge">{wearModel.actuarial_grade}</span>
-                    <span class="actuarial-burn">
-                      🔥 <strong>{wearModel.daily_burn_rate_gb?.toFixed(1) ?? "—"} GB/day</strong> empirical burn rate ({wearModel.annual_burn_rate_tb?.toFixed(2) ?? "—"} TB/yr)
-                    </span>
-                  </div>
-                  <div class="actuarial-right">
-                    <span>Projected Gate Oxide Life: <strong class="text-emerald">~{wearModel.estimated_remaining_years?.toFixed(1) ?? "15+"} Years</strong></span>
-                  </div>
-                </div>
-              {/if}
-            {/if}
-          </div>
-        {/if}
-      </div>
+        <HealthMetrics {health} {wearModel} {volume} {isSdOrFlash} {isSmartctlInstalled} {installingSmartmontools} {smartmontoolsMsg} {autoInstallSmartmontools} {openDielectricEvidenceModal} />
 
       <!-- Intelligent Thermal Estimation Card -->
       {#if health?.thermal_estimate}
@@ -987,7 +538,7 @@
                 <ExplainTooltip
                   title="Embedded Controller Core"
                   what="The internal 32-bit microprocessor running bare-metal FTL firmware inside the memory card."
-                  why="Revealed by Bunnie Huang at 30C3. Determines whether the drive performs active global wear leveling or risks localized erase thrashing."
+                  why="Presented at 30C3. Determines whether the drive performs active global wear leveling or risks localized erase thrashing."
                   badge="30C3 Silicon Intel"
                   infographic="bunnie_huang"
                   align="center"
@@ -1119,7 +670,7 @@
             <div class="trim-device">
               <span class="trim-indicator" style="background: #64748b;"></span>
               <span style="font-size: 13px;">{volume.name} ({volume.bus_protocol || volume.kind.toUpperCase()})</span>
-              <span class="trim-badge" style="background: rgba(255,255,255,0.06); color: #94a3b8;">
+              <span class="trim-badge" style="background: var(--fp-surface2); color: #94a3b8;">
                 N/A (Removable Storage)
               </span>
             </div>
@@ -1198,7 +749,7 @@
             </div>
           </div>
           <div style="display: flex; gap: 8px; align-items: center;">
-            <select bind:value={suiteProfile} class="suite-select">
+            <select aria-label="Benchmark suite profile" bind:value={suiteProfile} class="suite-select">
               <option value="standard">Standard Suite (4KB, 1MB, 16MB, 64MB)</option>
               <option value="quick">Quick Suite (4KB, 1MB, 16MB)</option>
             </select>
@@ -1230,25 +781,25 @@
             <!-- Suite Summary Badges -->
             <div class="suite-badges-row">
               {#if suiteBenchmark.video_class_rating}
-                <div class="speed-class-badge" style="background: rgba(168, 85, 247, 0.15); border-color: rgba(168, 85, 247, 0.4); color: #c084fc;">
+                <div class="speed-class-badge" style="background: var(--fp-purple-soft); border-color: var(--fp-purple-text); color: #c084fc;">
                   <span class="badge-title">Video Speed Class</span>
                   <span class="badge-grade">{suiteBenchmark.video_class_rating}</span>
                   <span class="badge-desc">{suiteBenchmark.video_class_rating === 'V90' ? '8K Cinema Ready' : suiteBenchmark.video_class_rating === 'V60' ? '6K Video Safe' : suiteBenchmark.video_class_rating === 'V30' ? '4K 60fps Safe' : 'Standard 1080p'}</span>
                 </div>
               {/if}
               {#if suiteBenchmark.app_class_rating}
-                <div class="speed-class-badge" style="background: rgba(56, 189, 248, 0.15); border-color: rgba(56, 189, 248, 0.4); color: #38bdf8;">
+                <div class="speed-class-badge" style="background: var(--fp-cyan-soft); border-color: var(--fp-cyan-text); color: #38bdf8;">
                   <span class="badge-title">Application Performance</span>
                   <span class="badge-grade">{suiteBenchmark.app_class_rating}</span>
                   <span class="badge-desc">{suiteBenchmark.app_class_rating === 'A2' ? 'Command Queuing (A2)' : 'Basic Random IOPS (A1)'}</span>
                 </div>
               {/if}
-              <div class="speed-class-badge" style="background: rgba(34, 197, 94, 0.15); border-color: rgba(34, 197, 94, 0.4); color: #22c55e;">
+              <div class="speed-class-badge" style="background: var(--fp-green-soft); border-color: var(--fp-green-text); color: #22c55e;">
                 <span class="badge-title">Peak Sustained Write</span>
                 <span class="badge-grade">{suiteBenchmark.peak_write_mb_s.toFixed(1)} <small style="font-size: 11px;">MB/s</small></span>
                 <span class="badge-desc">Direct Silicon Bandwidth</span>
               </div>
-              <div class="speed-class-badge" style="background: rgba(99, 102, 241, 0.15); border-color: rgba(99, 102, 241, 0.4); color: #818cf8;">
+              <div class="speed-class-badge" style="background: var(--fp-accent-soft); border-color: var(--fp-accent-text); color: #818cf8;">
                 <span class="badge-title">Peak Direct Read</span>
                 <span class="badge-grade">{suiteBenchmark.peak_read_mb_s.toFixed(1)} <small style="font-size: 11px;">MB/s</small></span>
                 <span class="badge-desc">Raw Uncached Readout</span>
@@ -1364,7 +915,7 @@
             <span style="font-size: 13px;">Checking catalog hierarchy, cluster chains, and allocation bitmap...</span>
           </div>
         {:else if fsCheckError}
-          <div style="margin-top: 8px; padding: 10px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; color: #ef4444; font-size: 12px;">
+          <div style="margin-top: 8px; padding: 10px; background: var(--fp-red-soft); border: 1px solid var(--fp-red-text); border-radius: 8px; color: #ef4444; font-size: 12px;">
             ⚠️ Verification error: {fsCheckError}
           </div>
         {:else if fsCheckResult}
@@ -1394,883 +945,6 @@
   {/if}
 </div>
 
-<style>
-  .health-dashboard {
-    height: 100%;
-    overflow-y: auto;
-    padding: 20px 28px 40px;
-    box-sizing: border-box;
-    container-type: inline-size;
-    container-name: health-dashboard;
-  }
-
-  .dashboard-content {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    max-width: 1350px;
-    margin: 0 auto;
-    width: 100%;
-  }
-
-  /* Active Drive Focus Header (Sticky so drive info stays visible while scrolling) */
-  .active-drive-focus-header {
-    position: sticky;
-    top: 0;
-    z-index: 25;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 20px;
-    padding: 14px 20px;
-    background: rgba(15, 23, 42, 0.88);
-    backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    border-radius: 12px;
-    box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.5);
-    flex-wrap: wrap;
-  }
-
-  .health-subnav-bar {
-    display: flex;
-    gap: 8px;
-    padding: 6px 0;
-    overflow-x: auto;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    margin-bottom: 8px;
-  }
-
-  .subnav-pill {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 16px;
-    font-size: 12px;
-    font-weight: 600;
-    color: #94a3b8;
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 8px;
-    cursor: pointer;
-    transition: all 0.15s ease;
-    white-space: nowrap;
-  }
-
-  .subnav-pill:hover {
-    color: #fff;
-    background: rgba(255, 255, 255, 0.08);
-    border-color: rgba(255, 255, 255, 0.2);
-  }
-
-  .subnav-pill.active {
-    color: #fff;
-    background: rgba(99, 102, 241, 0.22);
-    border-color: rgba(99, 102, 241, 0.6);
-    box-shadow: 0 0 14px rgba(99, 102, 241, 0.25);
-  }
-
-  .subnav-pill.fire-pill.active {
-    background: rgba(245, 158, 11, 0.2);
-    border-color: rgba(245, 158, 11, 0.6);
-    box-shadow: 0 0 14px rgba(245, 158, 11, 0.25);
-    color: #fbbf24;
-  }
-
-  .subnav-pill.format-pill.active {
-    background: rgba(16, 185, 129, 0.2);
-    border-color: rgba(16, 185, 129, 0.6);
-    box-shadow: 0 0 14px rgba(16, 185, 129, 0.25);
-    color: #34d399;
-  }
-
-  .focus-drive-main {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    min-width: 280px;
-    flex: 1;
-  }
-
-  .focus-drive-icon {
-    font-size: 32px;
-    line-height: 1;
-    filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.4));
-  }
-
-  .focus-drive-details {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .focus-title-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-
-  .focus-drive-name {
-    font-size: 18px;
-    font-weight: 700;
-    color: #fff;
-    margin: 0;
-    letter-spacing: -0.01em;
-  }
-
-  .focus-badge {
-    font-size: 10px;
-    font-weight: 700;
-    padding: 2px 7px;
-    border-radius: 4px;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-  }
-
-  .focus-badge.kind-sd_card { background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4); }
-  .focus-badge.kind-usb { background: rgba(56, 189, 248, 0.2); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); }
-  .focus-badge.kind-external_ssd { background: rgba(168, 85, 247, 0.2); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.4); }
-  .focus-badge.kind-internal { background: rgba(99, 102, 241, 0.2); color: #a5b4fc; border: 1px solid rgba(99, 102, 241, 0.4); }
-  .focus-badge.protocol { background: rgba(255, 255, 255, 0.08); color: #e2e8f0; border: 1px solid rgba(255, 255, 255, 0.15); }
-  .focus-badge.fs { background: rgba(255, 255, 255, 0.06); color: #94a3b8; }
-  .focus-badge.cluster { background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35); text-transform: none; }
-  .focus-badge.cluster.cluster-clickable {
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    transition: all 0.15s ease;
-  }
-  .focus-badge.cluster.cluster-clickable:hover {
-    background: rgba(56, 189, 248, 0.25);
-    border-color: #38bdf8;
-    color: #fff;
-    transform: translateY(-1px);
-  }
-  .sub-alert-dot {
-    font-size: 11px;
-    font-weight: 700;
-  }
-
-  .cluster-quick-advisor-strip {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    border-radius: 10px;
-    padding: 12px 18px;
-    backdrop-filter: blur(8px);
-    margin-bottom: 2px;
-  }
-
-  .cluster-quick-advisor-strip.advisor-optimal {
-    background: linear-gradient(135deg, rgba(16, 185, 129, 0.1) 0%, rgba(15, 23, 42, 0.6) 100%);
-    border: 1px solid rgba(52, 211, 153, 0.35);
-  }
-
-  .cluster-quick-advisor-strip.advisor-recommended {
-    background: linear-gradient(135deg, rgba(245, 158, 11, 0.12) 0%, rgba(15, 23, 42, 0.7) 100%);
-    border: 1px solid rgba(245, 158, 11, 0.4);
-  }
-
-  .advisor-left {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    flex: 1;
-  }
-
-  .advisor-icon {
-    font-size: 24px;
-    flex-shrink: 0;
-  }
-
-  .advisor-text {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .advisor-title-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-
-  .advisor-title {
-    font-size: 13px;
-    font-weight: 800;
-    color: #f8fafc;
-  }
-
-  .advisor-pill {
-    font-size: 11px;
-    color: #94a3b8;
-    background: rgba(0, 0, 0, 0.3);
-    padding: 2px 8px;
-    border-radius: 4px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-  }
-
-  .advisor-pill strong {
-    color: #38bdf8;
-  }
-
-  .advisor-desc {
-    margin: 0;
-    font-size: 11.5px;
-    color: #cbd5e1;
-    line-height: 1.45;
-  }
-
-  .btn-advisor-action {
-    background: rgba(56, 189, 248, 0.15);
-    border: 1px solid rgba(56, 189, 248, 0.35);
-    color: #38bdf8;
-    font-size: 12px;
-    font-weight: 700;
-    padding: 7px 14px;
-    border-radius: 6px;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: all 0.15s ease;
-  }
-
-  .btn-advisor-action:hover {
-    background: rgba(56, 189, 248, 0.28);
-    border-color: #38bdf8;
-    color: #fff;
-    transform: translateY(-1px);
-  }
-
-  .focus-meta-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    font-size: 12px;
-    color: var(--flashpulse-text-muted);
-    flex-wrap: wrap;
-  }
-
-  .meta-item { display: inline-flex; align-items: center; gap: 4px; }
-  .meta-label { color: #64748b; font-weight: 500; }
-  .meta-item code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 11px;
-    background: rgba(255, 255, 255, 0.07);
-    padding: 1px 5px;
-    border-radius: 4px;
-    color: #e2e8f0;
-  }
-
-  .focus-drive-capacity {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-width: 220px;
-  }
-
-  .capacity-top {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-    font-size: 13px;
-  }
-
-  .capacity-used { font-weight: 700; color: #fff; }
-  .capacity-total { color: var(--flashpulse-text-muted); font-size: 12px; }
-  .capacity-pct { color: #a5b4fc; font-weight: 600; font-size: 11px; }
-
-  .capacity-bar-bg {
-    width: 100%;
-    height: 6px;
-    background: rgba(255, 255, 255, 0.08);
-    border-radius: 3px;
-    overflow: hidden;
-  }
-
-  .capacity-bar-fill {
-    height: 100%;
-    background: linear-gradient(90deg, #6366f1, #38bdf8);
-    border-radius: 3px;
-    transition: width 0.3s ease;
-  }
-
-  .capacity-avail {
-    font-size: 11px;
-    color: #22c55e;
-    font-weight: 500;
-  }
-
-  .top-row {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 12px;
-  }
-
-  @container health-dashboard (max-width: 768px) {
-    .top-row {
-      grid-template-columns: 1fr;
-    }
-  }
-
-  .health-score-card {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    min-width: 220px;
-  }
-
-  .metrics-column {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .telemetry-provenance-banner {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    padding: 6px 12px;
-    background: rgba(15, 23, 42, 0.75);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 8px;
-    font-size: 11px;
-    backdrop-filter: blur(12px);
-  }
-
-  .provenance-left {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .provenance-pulse {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: #34d399;
-    box-shadow: 0 0 8px #34d399;
-    flex-shrink: 0;
-  }
-
-  .provenance-source {
-    color: #cbd5e1;
-    font-weight: 500;
-  }
-
-  .provenance-tag {
-    font-size: 9.5px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: #38bdf8;
-    background: rgba(56, 189, 248, 0.12);
-    border: 1px solid rgba(56, 189, 248, 0.28);
-    padding: 2px 7px;
-    border-radius: 4px;
-    flex-shrink: 0;
-  }
-
-  .metrics-grid {
-    display: grid;
-    grid-template-columns: repeat(6, 1fr);
-    gap: 8px;
-  }
-
-  @container health-dashboard (max-width: 950px) {
-    .metrics-grid {
-      grid-template-columns: repeat(3, 1fr);
-    }
-  }
-
-  @container health-dashboard (max-width: 580px) {
-    .metrics-grid {
-      grid-template-columns: repeat(2, 1fr);
-    }
-  }
-
-  .metric-card { padding: 12px; }
-  .stat-sub { font-size: 11px; color: var(--flashpulse-text-muted); margin-top: 2px; }
-
-  /* Actuarial Silicon Endurance Strip */
-  .wear-actuarial-strip {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 12px 18px;
-    background: rgba(15, 23, 42, 0.75);
-    border: 1px solid rgba(56, 189, 248, 0.25);
-    border-radius: 10px;
-    margin-top: 14px;
-    flex-wrap: wrap;
-  }
-
-  .actuarial-left {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-
-  .actuarial-badge {
-    font-size: 11px;
-    font-weight: 700;
-    color: #38bdf8;
-    background: rgba(56, 189, 248, 0.12);
-    border: 1px solid rgba(56, 189, 248, 0.35);
-    padding: 2px 8px;
-    border-radius: 5px;
-  }
-
-  .actuarial-burn {
-    font-size: 12px;
-    color: #cbd5e1;
-  }
-
-  .actuarial-right {
-    font-size: 12px;
-    color: #94a3b8;
-  }
-
-  .text-emerald {
-    color: #34d399 !important;
-  }
-
-  .trim-card { display: flex; flex-direction: column; gap: 8px; }
-  .trim-header { display: flex; justify-content: space-between; align-items: center; }
-
-  .trim-row {
-    padding: 10px;
-    background: var(--flashpulse-surface2);
-    border-radius: 8px;
-  }
-
-  .trim-device { display: flex; align-items: center; gap: 8px; }
-  .trim-indicator { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-  .trim-badge {
-    font-size: 10px;
-    font-weight: 700;
-    padding: 2px 6px;
-    border-radius: 4px;
-    letter-spacing: 0.05em;
-  }
-
-  /* Speed & Stress Testing Sub-View Switcher */
-  .speed-section-tabs {
-    display: flex;
-    gap: 8px;
-    margin-top: 6px;
-    margin-bottom: 2px;
-  }
-
-  .speed-tab-btn {
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    color: #94a3b8;
-    font-size: 12px;
-    font-weight: 700;
-    padding: 8px 16px;
-    border-radius: 8px;
-    cursor: pointer;
-    transition: all 0.15s ease;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .speed-tab-btn:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
-  }
-
-  .speed-tab-btn.active {
-    background: rgba(99, 102, 241, 0.22);
-    border-color: rgba(99, 102, 241, 0.5);
-    color: #fff;
-    box-shadow: 0 0 16px rgba(99, 102, 241, 0.25);
-  }
-
-  .speed-tab-btn.fire-tab.active {
-    background: rgba(239, 68, 68, 0.18);
-    border-color: rgba(239, 68, 68, 0.5);
-    color: #fff;
-    box-shadow: 0 0 16px rgba(239, 68, 68, 0.25);
-  }
-
-  .bench-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 12px;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-  .bench-results { display: flex; gap: 32px; }
-  .bench-stat { display: flex; flex-direction: column; }
-
-  /* Thermal Estimation Card */
-  .thermal-card {
-    background: linear-gradient(135deg, rgba(30, 41, 59, 0.4) 0%, rgba(15, 23, 42, 0.6) 100%);
-    border: 1px solid rgba(56, 189, 248, 0.25);
-    padding: 16px;
-  }
-  .thermal-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    margin-bottom: 12px;
-  }
-  .thermal-sub {
-    font-size: 11px;
-    color: var(--flashpulse-text-muted);
-    margin-top: 2px;
-  }
-  .thermal-badges {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-  }
-  .thermal-zone-badge {
-    font-size: 10px;
-    font-weight: 700;
-    padding: 2px 8px;
-    border-radius: 4px;
-    letter-spacing: 0.05em;
-  }
-  .thermal-zone-badge.zone-cool {
-    background: rgba(34, 197, 94, 0.15);
-    color: #4ade80;
-    border: 1px solid rgba(34, 197, 94, 0.4);
-  }
-  .thermal-zone-badge.zone-warm {
-    background: rgba(234, 179, 8, 0.15);
-    color: #facc15;
-    border: 1px solid rgba(234, 179, 8, 0.4);
-  }
-  .thermal-zone-badge.zone-hot {
-    background: rgba(249, 115, 22, 0.15);
-    color: #fb923c;
-    border: 1px solid rgba(249, 115, 22, 0.4);
-  }
-  .thermal-zone-badge.zone-warning {
-    background: rgba(239, 68, 68, 0.15);
-    color: #f87171;
-    border: 1px solid rgba(239, 68, 68, 0.4);
-  }
-  .thermal-confidence-badge {
-    font-size: 10px;
-    color: #38bdf8;
-    background: rgba(56, 189, 248, 0.12);
-    border: 1px solid rgba(56, 189, 248, 0.3);
-    padding: 2px 6px;
-    border-radius: 4px;
-  }
-  .thermal-body {
-    display: grid;
-    grid-template-columns: 160px 1fr;
-    gap: 16px;
-    align-items: center;
-  }
-  @container health-dashboard (max-width: 680px) {
-    .thermal-body {
-      grid-template-columns: 1fr;
-    }
-    .thermal-header {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 8px;
-    }
-  }
-  .thermal-temp-large {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    background: rgba(15, 23, 42, 0.6);
-    border-radius: 8px;
-    padding: 12px 8px;
-    border: 1px solid rgba(255, 255, 255, 0.05);
-  }
-  .temp-val {
-    font-size: 32px;
-    font-weight: 800;
-    line-height: 1;
-    color: #f8fafc;
-  }
-  .temp-zone-desc {
-    font-size: 10px;
-    font-weight: 600;
-    margin-top: 4px;
-    text-align: center;
-  }
-  .thermal-factors-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-    gap: 10px;
-  }
-  .factor-item {
-    background: rgba(15, 23, 42, 0.4);
-    border: 1px solid rgba(255, 255, 255, 0.05);
-    border-radius: 8px;
-    padding: 8px 10px;
-    display: flex;
-    flex-direction: column;
-  }
-  .factor-label {
-    font-size: 10px;
-    text-transform: uppercase;
-    color: var(--flashpulse-text-muted);
-    letter-spacing: 0.05em;
-    font-weight: 600;
-  }
-  .factor-value {
-    font-size: 16px;
-    font-weight: 700;
-    color: #f1f5f9;
-    margin: 3px 0 2px;
-  }
-  .factor-detail {
-    font-size: 10px;
-    color: var(--flashpulse-text-muted);
-  }
-
-  /* SD Inspector Card */
-  .sd-inspector-card {
-    background: rgba(23, 23, 23, 0.6);
-    border: 1px solid rgba(236, 72, 153, 0.25);
-    padding: 16px;
-  }
-  .sd-inspector-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 12px;
-  }
-  @container health-dashboard (max-width: 600px) {
-    .sd-inspector-header {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 8px;
-    }
-  }
-  .sd-sub {
-    font-size: 11px;
-    color: var(--flashpulse-text-muted);
-    margin-top: 2px;
-  }
-  .sd-spec-badge {
-    font-size: 10px;
-    font-weight: 700;
-    color: #f472b6;
-    background: rgba(236, 72, 153, 0.15);
-    border: 1px solid rgba(236, 72, 153, 0.35);
-    padding: 2px 8px;
-    border-radius: 4px;
-    text-transform: uppercase;
-  }
-  .sd-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-    gap: 10px;
-  }
-  .sd-cell {
-    background: var(--flashpulse-surface2);
-    border-radius: 8px;
-    padding: 10px;
-    display: flex;
-    flex-direction: column;
-  }
-  .sd-cell-label {
-    font-size: 10px;
-    color: var(--flashpulse-text-muted);
-    text-transform: uppercase;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-  }
-  .sd-cell-value {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--flashpulse-text);
-    margin: 4px 0 2px;
-  }
-  .sd-cell-sub {
-    font-size: 10px;
-    color: var(--flashpulse-text-muted);
-  }
-  .font-mono {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 11px;
-  }
-
-  /* Suite Benchmark Styling */
-  .suite-select {
-    background: var(--flashpulse-surface2);
-    border: 1px solid var(--flashpulse-border);
-    color: var(--flashpulse-text);
-    border-radius: 6px;
-    padding: 4px 8px;
-    font-size: 12px;
-  }
-  .suite-results {
-    margin-top: 12px;
-  }
-  .suite-summary-row {
-    display: flex;
-    align-items: center;
-    gap: 20px;
-    background: var(--flashpulse-surface2);
-    padding: 12px 16px;
-    border-radius: 8px;
-    flex-wrap: wrap;
-  }
-  .suite-summary-stat {
-    display: flex;
-    flex-direction: column;
-  }
-  .suite-val {
-    font-size: 20px;
-    font-weight: 700;
-  }
-  .suite-summary-badge-box {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .badge-title {
-    font-size: 10px;
-    text-transform: uppercase;
-    color: var(--flashpulse-text-muted);
-    font-weight: 600;
-  }
-  .badge-pill {
-    font-size: 11px;
-    font-weight: 700;
-    padding: 3px 8px;
-    border-radius: 4px;
-  }
-  .badge-pill.video-pill {
-    background: rgba(245, 158, 11, 0.18);
-    color: #fbbf24;
-    border: 1px solid rgba(245, 158, 11, 0.4);
-  }
-  .badge-pill.app-pill {
-    background: rgba(139, 92, 246, 0.18);
-    color: #c084fc;
-    border: 1px solid rgba(139, 92, 246, 0.4);
-  }
-
-  /* Filesystem verification styles */
-  .fs-card {
-    border-color: rgba(99, 102, 241, 0.2);
-  }
-  .fs-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 8px;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-  .fs-result {
-    margin-top: 10px;
-    padding: 12px 14px;
-    background: var(--flashpulse-surface2);
-    border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-  }
-  .fs-log {
-    margin-top: 8px;
-    padding: 10px 12px;
-    background: #090a0f;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 6px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 11px;
-    line-height: 1.45;
-    color: #cbd5e1;
-    max-height: 220px;
-    overflow-y: auto;
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
-
-  .warnings-card { border-color: rgba(245,158,11,0.3); background: rgba(245,158,11,0.05); }
-  .warning-item { font-size: 13px; color: var(--flashpulse-yellow); padding: 4px 0; }
-
-  .smart-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  .smart-table th {
-    text-align: left; padding: 6px 8px;
-    color: var(--flashpulse-text-muted);
-    border-bottom: 1px solid var(--flashpulse-border);
-    font-weight: 600; font-size: 11px; text-transform: uppercase;
-  }
-  .smart-table td { padding: 5px 8px; border-bottom: 1px solid rgba(255,255,255,0.04); }
-  .smart-table tr.critical td { color: var(--flashpulse-yellow); }
-
-  .loading-state, .empty-state {
-    display: flex; flex-direction: column;
-    align-items: center; justify-content: center;
-    height: 100%; gap: 16px; color: var(--flashpulse-text-muted);
-  }
-  .empty-icon { font-size: 48px; }
-  .spinner {
-    width: 32px; height: 32px;
-    border: 3px solid var(--flashpulse-surface2);
-    border-top-color: var(--flashpulse-accent);
-    border-radius: 50%; animation: spin 0.8s linear infinite;
-  }
-  @keyframes spin { to { transform: rotate(360deg); } }
-
-  .evidence-trigger-btn {
-    margin-top: 8px;
-    background: rgba(56, 189, 248, 0.12);
-    border: 1px solid rgba(56, 189, 248, 0.35);
-    color: #38bdf8;
-    font-size: 11px;
-    font-weight: 600;
-    padding: 4px 8px;
-    border-radius: 6px;
-    cursor: pointer;
-    transition: all 0.15s ease;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    width: 100%;
-  }
-
-  .evidence-trigger-btn:hover {
-    background: rgba(56, 189, 248, 0.25);
-    border-color: #38bdf8;
-    color: #ffffff;
-    box-shadow: 0 0 12px rgba(56, 189, 248, 0.25);
-  }
-
-  .evidence-trigger-link {
-    margin-top: 6px;
-    background: transparent;
-    border: none;
-    color: #38bdf8;
-    font-size: 10px;
-    font-weight: 600;
-    padding: 2px 0;
-    cursor: pointer;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-    transition: color 0.15s ease;
-    text-align: left;
-  }
-
-  .evidence-trigger-link:hover {
-    color: #7dd3fc;
-  }
+<style lang="postcss">
+  @import "./health-dashboard/healthDashboard.css";
 </style>

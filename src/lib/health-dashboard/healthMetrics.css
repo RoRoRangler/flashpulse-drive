@@ -1,0 +1,170 @@
+.top-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 12px;
+}
+
+@container health-dashboard (max-width: 768px) {
+  .top-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.health-score-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 220px;
+}
+
+.metrics-column {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.telemetry-provenance-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  background: var(--fp-surface-glass);
+  border: 1px solid var(--fp-border);
+  border-radius: 8px;
+  font-size: 11px;
+  backdrop-filter: blur(12px);
+}
+
+.provenance-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.provenance-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 8px #34d399;
+  flex-shrink: 0;
+}
+
+.provenance-source {
+  color: #cbd5e1;
+  font-weight: 500;
+}
+
+.provenance-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #38bdf8;
+  background: var(--fp-cyan-soft);
+  border: 1px solid var(--fp-cyan-text);
+  padding: 2px 7px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 8px;
+}
+
+@container health-dashboard (max-width: 950px) {
+  .metrics-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@container health-dashboard (max-width: 580px) {
+  .metrics-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.metric-card { padding: 12px; }
+.stat-sub { font-size: 11px; color: var(--flashpulse-text-muted); margin-top: 2px; }
+
+/* Actuarial Silicon Endurance Strip */
+.wear-actuarial-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 18px;
+  background: var(--fp-surface-glass);
+  border: 1px solid var(--fp-cyan-text);
+  border-radius: 10px;
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+
+.actuarial-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.actuarial-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: #38bdf8;
+  background: var(--fp-cyan-soft);
+  border: 1px solid var(--fp-cyan-text);
+  padding: 2px 8px;
+  border-radius: 5px;
+}
+
+.actuarial-burn {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.actuarial-right {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.text-emerald {
+  color: #34d399 !important;
+}
+
+.evidence-trigger-btn {
+  margin-top: 8px;
+  background: var(--fp-cyan-soft);
+  border: 1px solid var(--fp-cyan-text);
+  color: #38bdf8;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.evidence-trigger-btn:hover {
+  background: var(--fp-cyan-soft);
+  border-color: #38bdf8;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.25);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--fp-accent-text);
+  outline-offset: 2px;
+}

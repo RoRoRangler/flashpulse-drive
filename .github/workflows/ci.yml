@@ -5,10 +5,98 @@ on:
     branches: [main, master]
   pull_request:
     branches: [main, master]
+  workflow_dispatch:
 
 jobs:
+  changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      rust_core: ${{ steps.filter.outputs.rust_core }}
+      rust_workspace: ${{ steps.filter.outputs.rust_workspace }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Classify Changed Files
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          emit_all() {
+            echo "frontend=$1" >> "$GITHUB_OUTPUT"
+            echo "rust_core=$1" >> "$GITHUB_OUTPUT"
+            echo "rust_workspace=$1" >> "$GITHUB_OUTPUT"
+          }
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            emit_all true
+            exit 0
+          fi
+
+          CHANGED=""
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_REF" ]; then
+            git fetch origin "$BASE_REF" --depth=1 || true
+            if git rev-parse --verify "origin/$BASE_REF" >/dev/null 2>&1; then
+              CHANGED=$(git diff --name-only "origin/$BASE_REF...HEAD")
+            else
+              emit_all true
+              exit 0
+            fi
+          else
+            if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
+              if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+                CHANGED=$(git diff --name-only HEAD~1 HEAD)
+              else
+                emit_all true
+                exit 0
+              fi
+            elif git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              CHANGED=$(git diff --name-only "$BEFORE_SHA" HEAD)
+            else
+              emit_all true
+              exit 0
+            fi
+          fi
+
+          echo "Changed files:"
+          printf '%s\n' "$CHANGED"
+
+          if printf '%s\n' "$CHANGED" | grep -qE '^\.github/workflows/ci\.yml$'; then
+            emit_all true
+            exit 0
+          fi
+
+          FRONTEND=false
+          RUST_CORE=false
+          RUST_WORKSPACE=false
+
+          if printf '%s\n' "$CHANGED" | grep -qE '^(src/|index\.html$|package\.json$|package-lock\.json$|tsconfig\.json$|vite\.config\.|tailwind\.config\.|postcss\.config\.|svelte\.config\.|scripts/verify-all\.sh$)'; then
+            FRONTEND=true
+          fi
+          if printf '%s\n' "$CHANGED" | grep -qE '^(crates/flashpulse-core/|Cargo\.toml$|Cargo\.lock$)'; then
+            RUST_CORE=true
+          fi
+          if printf '%s\n' "$CHANGED" | grep -qE '^(crates/|src-tauri/|\.cargo/|Cargo\.toml$|Cargo\.lock$|scripts/verify-all\.sh$)'; then
+            RUST_WORKSPACE=true
+          fi
+
+          echo "frontend=$FRONTEND" >> "$GITHUB_OUTPUT"
+          echo "rust_core=$RUST_CORE" >> "$GITHUB_OUTPUT"
+          echo "rust_workspace=$RUST_WORKSPACE" >> "$GITHUB_OUTPUT"
+          echo "Outputs: frontend=$FRONTEND rust_core=$RUST_CORE rust_workspace=$RUST_WORKSPACE"
+
   frontend:
     name: Frontend (Svelte & Vitest)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
@@ -34,6 +122,8 @@ jobs:
 
   rust-core-formal:
     name: Rust Core & Miri (Ubuntu)
+    needs: changes
+    if: needs.changes.outputs.rust_core == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
@@ -66,6 +156,8 @@ jobs:
 
   rust-macos:
     name: Rust macOS Workspace (macOS 15)
+    needs: changes
+    if: needs.changes.outputs.rust_workspace == 'true'
     runs-on: macos-15
     steps:
       - name: Checkout Repository
@@ -85,6 +177,8 @@ jobs:
   rust-core-kani:
     timeout-minutes: 15
     name: Rust Core & Kani (Ubuntu)
+    needs: changes
+    if: needs.changes.outputs.rust_core == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
