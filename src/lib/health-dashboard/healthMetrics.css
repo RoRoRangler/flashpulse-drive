@@ -28,7 +28,8 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 6px 12px;
   padding: 6px 12px;
   background: var(--fp-surface-glass);
   border: 1px solid var(--fp-border);
@@ -41,9 +42,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  white-space: normal;
 }
 
 .provenance-pulse {
@@ -56,7 +56,7 @@
 }
 
 .provenance-source {
-  color: #cbd5e1;
+  color: var(--fp-text-strong);
   font-weight: 500;
 }
 
@@ -65,7 +65,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: #38bdf8;
+  color: var(--fp-cyan-text);
   background: var(--fp-cyan-soft);
   border: 1px solid var(--fp-cyan-text);
   padding: 2px 7px;
@@ -75,19 +75,19 @@
 
 .metrics-grid {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 8px;
 }
 
-@container health-dashboard (max-width: 950px) {
+@container health-dashboard (max-width: 1180px) {
   .metrics-grid {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
 @container health-dashboard (max-width: 580px) {
   .metrics-grid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -118,7 +118,7 @@
 .actuarial-badge {
   font-size: 11px;
   font-weight: 700;
-  color: #38bdf8;
+  color: var(--fp-cyan-text);
   background: var(--fp-cyan-soft);
   border: 1px solid var(--fp-cyan-text);
   padding: 2px 8px;
@@ -127,23 +127,23 @@
 
 .actuarial-burn {
   font-size: 12px;
-  color: #cbd5e1;
+  color: var(--fp-text-secondary);
 }
 
 .actuarial-right {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--fp-text-muted);
 }
 
 .text-emerald {
-  color: #34d399 !important;
+  color: var(--fp-green-text) !important;
 }
 
 .evidence-trigger-btn {
   margin-top: 8px;
   background: var(--fp-cyan-soft);
   border: 1px solid var(--fp-cyan-text);
-  color: #38bdf8;
+  color: var(--fp-cyan-text);
   font-size: 11px;
   font-weight: 600;
   padding: 4px 8px;
@@ -160,7 +160,7 @@
 .evidence-trigger-btn:hover {
   background: var(--fp-cyan-soft);
   border-color: #38bdf8;
-  color: #ffffff;
+  color: var(--fp-text-strong);
   box-shadow: 0 0 12px rgba(56, 189, 248, 0.25);
 }
 
