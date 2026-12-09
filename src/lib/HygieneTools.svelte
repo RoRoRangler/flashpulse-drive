@@ -10,7 +10,6 @@
     SnapshotInfo,
     GhostCleanResult,
     FlashIntegrityResult,
-    FileCategory,
     FileContainerGroup,
     SafetyTier,
   } from "./types";
@@ -24,6 +23,7 @@
     evaluateFileSafety,
     evaluateContainerSafety,
   } from "./types";
+  import { cachePermission, snapshotPermission, groupModes, CACHE_DESCRIPTIONS, countSafetyTiers, filterLargeFiles, groupByCategory, getAvailableTools, type Tool } from "./hygiene-tools/helpers";
   import ConfirmModal from "./ConfirmModal.svelte";
   import FileRecoveryLab from "./FileRecoveryLab.svelte";
   import PermissionExplainer from "./ui/PermissionExplainer.svelte";
@@ -37,7 +37,6 @@
     requestedTool?: Tool | null;
   } = $props();
 
-  type Tool = "large" | "duplicates" | "caches" | "snapshots" | "downloads" | "camera_ghost" | "flash_verify";
   let activeTool = $state<Tool>("large");
   let cameraSubTab = $state<"cleaner" | "recovery">("cleaner");
 
@@ -79,40 +78,13 @@
   // Derived cluster & safety models for Large Files
   const totalLargeFilesBytes = $derived(largeFiles.reduce((s, f) => s + f.size, 0));
 
-  const safetyCounts = $derived.by(() => {
-    let safe = 0, review = 0, caution = 0;
-    for (const f of largeFiles) {
-      const s = evaluateFileSafety(f.path, f.category);
-      if (s.tier === "safe_to_purge") safe++;
-      else if (s.tier === "high_caution") caution++;
-      else review++;
-    }
-    return { safe, review, caution };
-  });
+  const safetyCounts = $derived(countSafetyTiers(largeFiles));
 
-  const filteredLargeFiles = $derived.by(() => {
-    if (safetyFilter === "all") return largeFiles;
-    return largeFiles.filter((f) => evaluateFileSafety(f.path, f.category).tier === safetyFilter);
-  });
+  const filteredLargeFiles = $derived(filterLargeFiles(largeFiles, safetyFilter));
 
   const containerGroups = $derived(groupFilesByContainer(filteredLargeFiles));
 
-  const categoryGroups = $derived.by(() => {
-    const catMap = new Map<FileCategory, LargeFile[]>();
-    for (const f of filteredLargeFiles) {
-      const list = catMap.get(f.category) ?? [];
-      list.push(f);
-      catMap.set(f.category, list);
-    }
-    return Array.from(catMap.entries())
-      .map(([cat, files]) => ({
-        category: cat,
-        totalSize: files.reduce((s, f) => s + f.size, 0),
-        files: files.sort((a, b) => b.size - a.size),
-        meta: CATEGORY_INFO[cat],
-      }))
-      .sort((a, b) => b.totalSize - a.totalSize);
-  });
+  const categoryGroups = $derived(groupByCategory(filteredLargeFiles));
 
   function toggleContainer(id: string) {
     collapsedContainers = {
@@ -295,22 +267,6 @@
     finally { loadingDownloads = false; }
   }
 
-  const CACHE_DESCRIPTIONS: Record<string, string> = {
-    Music: "Apple Music offline artwork, store preview clips, and streaming audio buffers. Safe to clear; Music re-fetches as needed.",
-    Safari: "Safari web page preview caches, site favicons, and cached page scripts.",
-    Chrome: "Google Chrome browser cache, offline webpage media, and script buffers.",
-    Xcode: "Compiled Swift/Clang modules, symbol caches, and build logs. 100% safe to clear.",
-    Spotify: "Spotify offline streaming chunk cache and album artwork.",
-    Slack: "Workspace uploaded images, custom emojis, and message attachment previews.",
-    Discord: "Voice/chat thumbnails, animated sticker buffers, and avatar caches.",
-    Adobe: "Creative Cloud scratch disk caches, font previews, and asset thumbnails.",
-    Mail: "macOS Mail offline attachment previews and search indices.",
-    Figma: "Desktop vector canvas render caches and font preview buffers.",
-    Homebrew: "Downloaded bottle package archives from previous installations.",
-    Pip: "Python wheel and source package tarball downloads.",
-    Npm: "Node package manager global tarball download cache.",
-    Yarn: "Yarn package cache files.",
-  };
 
   function trashPath(path: string) {
     const filename = path.split("/").pop() ?? path;
@@ -351,22 +307,7 @@
 
   const isInternalBoot = $derived(!volume || volume.mount_point === "/");
 
-  const availableTools = $derived(
-    isInternalBoot
-      ? [
-          { id: "large"      as Tool, icon: "drive",    label: "Large Files",   desc: "Files eating your space"    },
-          { id: "duplicates" as Tool, icon: "overview", label: "Duplicates",    desc: "Exact file copies"          },
-          { id: "caches"     as Tool, icon: "folder",   label: "System Caches", desc: "App temp data"              },
-          ...($capabilities?.supports_tm_snapshots ? [{ id: "snapshots"  as Tool, icon: "clock",    label: "TM Snapshots",  desc: "Time Machine local backups" }] : []),
-          { id: "downloads"  as Tool, icon: "external", label: "Old Downloads", desc: "Forgotten downloads"        },
-        ]
-      : [
-          { id: "camera_ghost" as Tool, icon: "sd",       label: "Camera Ghosts",   desc: "Hidden junk metadata" },
-          { id: "large"        as Tool, icon: "drive",    label: "Large Files",     desc: `On ${volume?.name}`   },
-          { id: "duplicates"   as Tool, icon: "overview", label: "Duplicates",      desc: `On ${volume?.name}`   },
-          { id: "flash_verify" as Tool, icon: "shield",   label: "Sector Integrity",desc: "Flash health test"    },
-        ]
-  );
+  const availableTools = $derived(getAvailableTools(isInternalBoot, volume, isInternalBoot && $capabilities?.supports_tm_snapshots));
 
   let currentVolumeMount = $state<string | null>(null);
 
@@ -421,7 +362,7 @@
 <div class="hygiene-tools">
   <div class="tool-tabs">
     {#each availableTools as t}
-      <button class="tool-tab" class:active={activeTool === t.id} onclick={() => activeTool = t.id} title={t.desc}>
+      <button class="tool-tab" class:active={activeTool === t.id} aria-pressed={activeTool === t.id} onclick={() => activeTool = t.id} title={t.desc}>
         <span class="tool-tab-icon"><Icon name={t.icon} size={15} /></span>
         <span class="tool-tab-stack">
           <span class="tool-tab-label">{t.label}</span>
@@ -444,7 +385,7 @@
       <div class="tool-header">
         <div>
           <h3>Large Files & Storage Containers</h3>
-          <p>Files larger than <input type="number" bind:value={minSizeMb} min="10" max="10000" style="width:60px;background:var(--flashpulse-surface2);border:1px solid var(--flashpulse-border);color:var(--flashpulse-text);border-radius:4px;padding:2px 6px;"> MB on <strong>{volume?.name ?? "—"}</strong></p>
+          <p>Files larger than <input type="number" aria-label="Minimum size in MB" bind:value={minSizeMb} min="10" max="10000" style="width:60px;background:var(--flashpulse-surface2);border:1px solid var(--flashpulse-border);color:var(--flashpulse-text);border-radius:4px;padding:2px 6px;"> MB on <strong>{volume?.name ?? "—"}</strong></p>
         </div>
         <button class="btn-primary" onclick={loadLargeFiles} disabled={loadingLarge || !volume}>{loadingLarge ? "Scanning…" : "Scan Large Files"}</button>
       </div>
@@ -461,36 +402,19 @@
           </div>
 
           <div class="group-mode-segmented">
-            <button
-              class="seg-btn"
-              class:active={largeFileGroupMode === "container"}
-              onclick={() => largeFileGroupMode = "container"}
-              title="Group files by their containing folder / container"
-            >
-              <span class="seg-icon"><Icon name="folder" size={12} /></span>
-              <span>By Folder</span>
-              <span class="seg-count">{containerGroups.length}</span>
-            </button>
-            <button
-              class="seg-btn"
-              class:active={largeFileGroupMode === "category"}
-              onclick={() => largeFileGroupMode = "category"}
-              title="Group files by file category"
-            >
-              <span class="seg-icon"><Icon name="insights" size={12} /></span>
-              <span>By Category</span>
-              <span class="seg-count">{categoryGroups.length}</span>
-            </button>
-            <button
-              class="seg-btn"
-              class:active={largeFileGroupMode === "flat"}
-              onclick={() => largeFileGroupMode = "flat"}
-              title="View as a flat sorted list"
-            >
-              <span class="seg-icon"><Icon name="map" size={12} /></span>
-              <span>Flat List</span>
-              <span class="seg-count">{filteredLargeFiles.length}</span>
-            </button>
+            {#each groupModes as mode}
+              <button
+                class="seg-btn"
+                class:active={largeFileGroupMode === mode.id}
+                aria-pressed={largeFileGroupMode === mode.id}
+                onclick={() => largeFileGroupMode = mode.id}
+                title={mode.title}
+              >
+                <span class="seg-icon"><Icon name={mode.icon} size={12} /></span>
+                <span>{mode.label}</span>
+                <span class="seg-count">{{ container: containerGroups.length, category: categoryGroups.length, flat: filteredLargeFiles.length }[mode.id]}</span>
+              </button>
+            {/each}
           </div>
         </div>
 
@@ -500,14 +424,14 @@
           <div class="safety-chips-track">
             <button
               class="safety-chip"
-              class:active={safetyFilter === "all"}
+              class:active={safetyFilter === "all"} aria-pressed={safetyFilter === "all"}
               onclick={() => safetyFilter = "all"}
             >
               <span>All ({largeFiles.length})</span>
             </button>
             <button
               class="safety-chip safe"
-              class:active={safetyFilter === "safe_to_purge"}
+              class:active={safetyFilter === "safe_to_purge"} aria-pressed={safetyFilter === "safe_to_purge"}
               onclick={() => safetyFilter = "safe_to_purge"}
               title="Installer disk images (.dmg/.pkg) and build caches safe to delete"
             >
@@ -516,7 +440,7 @@
             </button>
             <button
               class="safety-chip review"
-              class:active={safetyFilter === "review_contents"}
+              class:active={safetyFilter === "review_contents"} aria-pressed={safetyFilter === "review_contents"}
               onclick={() => safetyFilter = "review_contents"}
               title="Personal archives, video, audio and documents that should be reviewed before deleting"
             >
@@ -526,7 +450,7 @@
             {#if safetyCounts.caution > 0}
               <button
                 class="safety-chip caution"
-                class:active={safetyFilter === "high_caution"}
+                class:active={safetyFilter === "high_caution"} aria-pressed={safetyFilter === "high_caution"}
                 onclick={() => safetyFilter = "high_caution"}
                 title="Active virtual disks and database files that require caution"
               >
@@ -550,7 +474,7 @@
                 <div class="container-header">
                   <div class="container-identity">
                     <button
-                      class="btn-toggle-collapse"
+                      class="btn-toggle-collapse" aria-expanded={!isCollapsed}
                       onclick={() => toggleContainer(group.id)}
                       title={isCollapsed ? "Expand container" : "Collapse container"}
                     >
@@ -650,8 +574,8 @@
                         </div>
 
                         <div class="nested-file-actions">
-                          <button class="btn-ghost" onclick={() => openInFinder(file.path)} title="Reveal file in Finder">🔍</button>
-                          <button class="btn-danger" onclick={() => trashPath(file.path)} title="Move file to Trash">🗑</button>
+                          <button class="btn-ghost" onclick={() => openInFinder(file.path)} title="Reveal file in Finder" aria-label="Reveal in Finder">🔍</button>
+                          <button class="btn-danger" onclick={() => trashPath(file.path)} title="Move file to Trash" aria-label="Move file to Trash">🗑</button>
                         </div>
                       </div>
                     {/each}
@@ -672,7 +596,7 @@
               <div class="container-cluster-card" style="border-left: 3px solid {catColor};">
                 <div class="container-header">
                   <div class="container-identity">
-                    <button class="btn-toggle-collapse" onclick={() => toggleCategory(cg.category)} title={isCollapsed ? "Expand category" : "Collapse category"}>
+                    <button class="btn-toggle-collapse" aria-expanded={!isCollapsed} onclick={() => toggleCategory(cg.category)} title={isCollapsed ? "Expand category" : "Collapse category"}>
                       {isCollapsed ? "▸" : "▾"}
                     </button>
                     <span class="container-icon-box" style="background: {catColor}20; color: {catColor};">{cg.meta?.icon ?? "📁"}</span>
@@ -755,8 +679,8 @@
                         </div>
 
                         <div class="nested-file-actions">
-                          <button class="btn-ghost" onclick={() => openInFinder(file.path)} title="Reveal file in Finder">🔍</button>
-                          <button class="btn-danger" onclick={() => trashPath(file.path)} title="Move file to Trash">🗑</button>
+                          <button class="btn-ghost" onclick={() => openInFinder(file.path)} title="Reveal file in Finder" aria-label="Reveal in Finder">🔍</button>
+                          <button class="btn-danger" onclick={() => trashPath(file.path)} title="Move file to Trash" aria-label="Move file to Trash">🗑</button>
                         </div>
                       </div>
                     {/each}
@@ -799,8 +723,8 @@
                 </div>
                 <div class="file-actions">
                   <span class="file-size">{formatBytes(file.size)}</span>
-                  <button class="btn-ghost" onclick={() => openInFinder(file.path)} title="Reveal in Finder">🔍</button>
-                  <button class="btn-danger" onclick={() => trashPath(file.path)} title="Move to Trash">🗑</button>
+                  <button class="btn-ghost" onclick={() => openInFinder(file.path)} title="Reveal in Finder" aria-label="Reveal in Finder">🔍</button>
+                  <button class="btn-danger" onclick={() => trashPath(file.path)} title="Move to Trash" aria-label="Move file to Trash">🗑</button>
                 </div>
               </div>
             {/each}
@@ -836,7 +760,7 @@
                 <div class="dup-file" class:recommended={i === 0}>
                   <span class="dup-label">{i === 0 ? "✅ keep" : `copy ${i}`}</span>
                   <span class="dup-path" title={file}>{file}</span>
-                  {#if i > 0}<button onclick={() => trashPath(file)}>🗑</button>{/if}
+                  {#if i > 0}<button onclick={() => trashPath(file)} aria-label="Move file to Trash">🗑</button>{/if}
                 </div>
               {/each}
             </div>
@@ -857,19 +781,7 @@
       </div>
       <div style="margin-bottom: 12px;">
         {#if $capabilities?.is_app_sandboxed === false}
-<PermissionExplainer
-          compact={true}
-          permissionName="Full Disk Access (System & App Caches)"
-          whyNeeded="macOS protects ~/Library/Caches subdirectories belonging to Safari, Mail, and sandboxed apps behind TCC. Without Full Disk Access, protected cache folders report partial or zero size."
-          featuresGained={[
-            "Accurate byte-level sizing for Safari, Xcode, Mail & app caches",
-            "Safe Trash-first cleanup (zero permanent rm -rf)",
-            "Clear per-app safety labels before removing temporary data"
-          ]}
-          howToDisable="Toggle FlashPulse Drive off anytime in System Settings → Privacy & Security → Full Disk Access."
-          systemSettingsPath="System Settings → Privacy & Security → Full Disk Access"
-          isGranted={fdaGranted}
-        />
+        <PermissionExplainer compact={true} {...cachePermission} isGranted={fdaGranted} />
 {/if}
       </div>
       {#if volume && volume.mount_point !== "/"}
@@ -896,7 +808,7 @@
               </div>
               <div class="file-actions">
                 <span class="file-size">{formatBytes(entry.size)}</span>
-                <button class="btn-ghost" onclick={() => openInFinder(entry.path)} title="Reveal cache folder in Finder">🔍</button>
+                <button class="btn-ghost" onclick={() => openInFinder(entry.path)} title="Reveal cache folder in Finder" aria-label="Reveal in Finder">🔍</button>
                 {#if entry.is_safe_to_delete}
                   <button class="btn-danger" onclick={() => trashPath(entry.path)} title="Move cache to Trash to reclaim space">Clear</button>
                 {/if}
@@ -919,18 +831,7 @@
       </div>
       <div style="margin-bottom: 12px;">
         {#if $capabilities?.is_app_sandboxed === false}
-<PermissionExplainer
-          compact={true}
-          permissionName="tmutil & Full Disk Access (Local Snapshots)"
-          whyNeeded="Listing and deleting local APFS Time Machine snapshots invokes macOS tmutil, which requires Full Disk Access (and may prompt for single-use Administrator confirmation when deleting protected snapshots)."
-          featuresGained={[
-            "Discover hidden local APFS snapshots consuming purgeable disk space",
-            "Reclaim gigabytes immediately without disabling Time Machine"
-          ]}
-          howToDisable="Revoke Full Disk Access in System Settings → Privacy & Security → Full Disk Access. Any admin prompt is single-use and never stored."
-          systemSettingsPath="System Settings → Privacy & Security → Full Disk Access"
-          isGranted={fdaGranted}
-        />
+        <PermissionExplainer compact={true} {...snapshotPermission} isGranted={fdaGranted} />
 {/if}
       </div>
       {#if volume && volume.mount_point !== "/"}
@@ -958,7 +859,7 @@
 
     {:else if activeTool === "downloads"}
       <div class="tool-header">
-        <div><h3>Old Downloads</h3><p>Files in <code>~/Downloads</code> not opened in <input type="number" bind:value={olderThanDays} min="7" max="365" style="width:50px;background:var(--flashpulse-surface2);border:1px solid var(--flashpulse-border);color:var(--flashpulse-text);border-radius:4px;padding:2px 6px;"> days.</p></div>
+        <div><h3>Old Downloads</h3><p>Files in <code>~/Downloads</code> not opened in <input type="number" aria-label="Minimum age in days" bind:value={olderThanDays} min="7" max="365" style="width:50px;background:var(--flashpulse-surface2);border:1px solid var(--flashpulse-border);color:var(--flashpulse-text);border-radius:4px;padding:2px 6px;"> days.</p></div>
         <button class="btn-primary" onclick={loadDownloads} disabled={loadingDownloads}>{loadingDownloads ? "Scanning…" : "Scan"}</button>
       </div>
       {#if volume && volume.mount_point !== "/"}
@@ -975,8 +876,8 @@
               </div>
               <div class="file-actions">
                 <span class="file-size">{formatBytes(file.size)}</span>
-                <button class="btn-ghost" onclick={() => openInFinder(file.path)}>🔍</button>
-                <button class="btn-danger" onclick={() => trashPath(file.path)}>🗑</button>
+                <button class="btn-ghost" onclick={() => openInFinder(file.path)} aria-label="Reveal in Finder">🔍</button>
+                <button class="btn-danger" onclick={() => trashPath(file.path)} aria-label="Move file to Trash">🗑</button>
               </div>
             </div>
           {/each}
@@ -995,7 +896,7 @@
         <button
           type="button"
           class="camera-tab-pill"
-          class:active={cameraSubTab === "cleaner"}
+          class:active={cameraSubTab === "cleaner"} aria-pressed={cameraSubTab === "cleaner"}
           onclick={() => cameraSubTab = "cleaner"}
         >
           <Icon name="hygiene" size={14} />
@@ -1004,7 +905,7 @@
         <button
           type="button"
           class="camera-tab-pill"
-          class:active={cameraSubTab === "recovery"}
+          class:active={cameraSubTab === "recovery"} aria-pressed={cameraSubTab === "recovery"}
           onclick={() => cameraSubTab = "recovery"}
         >
           <Icon name="recovery" size={14} />
@@ -1028,7 +929,7 @@
             <div>Scanning and purging hidden AppleDouble and Spotlight metadata files...</div>
           </div>
         {:else if ghostError}
-          <div style="padding:12px;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);border-radius:8px;color:var(--fp-red);font-size:13px;">Clean error: {ghostError}</div>
+          <div role="alert" style="padding:12px;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);border-radius:8px;color:var(--fp-red);font-size:13px;">Clean error: {ghostError}</div>
         {:else if ghostResult}
           <div class="result-banner-card">
             <div class="banner-stat-row">
@@ -1056,7 +957,7 @@
           <p>Writes random test data directly to hardware (bypassing macOS disk cache) and reads it back byte-for-byte. Detects fake capacity, dying cells, and controller looping.</p>
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
-          <select bind:value={flashTestMb} style="background:var(--fp-surface2);border:1px solid var(--fp-border);color:var(--fp-text);border-radius:6px;padding:4px 8px;font-size:12px;">
+          <select aria-label="Integrity test size in MB" bind:value={flashTestMb} style="background:var(--fp-surface2);border:1px solid var(--fp-border);color:var(--fp-text);border-radius:6px;padding:4px 8px;font-size:12px;">
             <option value={16}>Quick Check (16 MB)</option>
             <option value={32}>Standard Check (32 MB)</option>
             <option value={64}>Deep Check (64 MB)</option>
@@ -1071,7 +972,7 @@
           <div>Writing deterministic pseudorandom test stream and verifying bit-for-bit...</div>
         </div>
       {:else if flashError}
-        <div style="padding:12px;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);border-radius:8px;color:var(--fp-red);font-size:13px;">Verification error: {flashError}</div>
+        <div role="alert" style="padding:12px;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);border-radius:8px;color:var(--fp-red);font-size:13px;">Verification error: {flashError}</div>
       {:else if flashResult}
         <div class="result-banner-card" style="border-color:{flashResult.passed?'rgba(34,197,94,0.3)':'rgba(239,68,68,0.4)'};background:{flashResult.passed?'rgba(34,197,94,0.05)':'rgba(239,68,68,0.08)'};">
           <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
@@ -1109,653 +1010,6 @@
   onClose={() => { confirmOpen = false; confirmPending = null; confirmError = null; }}
 />
 
-<style>
-  .hygiene-tools { display: flex; flex-direction: column; height: 100%; }
-
-  .tool-tabs {
-    display: flex; background: var(--fp-surface-elevated, rgba(15, 23, 42, 0.85));
-    backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
-    border-bottom: 1px solid var(--fp-border, rgba(255, 255, 255, 0.08));
-    padding: 8px 28px; gap: 6px; overflow-x: auto; scrollbar-width: none;
-  }
-  .tool-tabs::-webkit-scrollbar { display: none; }
-
-  .tool-tab {
-    display: flex; align-items: center; gap: 8px;
-    padding: 6px 12px; border-radius: 8px; cursor: pointer;
-    background: none; border: none; color: var(--fp-text-muted);
-    white-space: nowrap; transition: all 0.15s; flex-shrink: 0; line-height: 1;
-  }
-  .tool-tab:hover { background: var(--fp-surface2); color: var(--fp-text-strong); }
-  .tool-tab.active { background: rgba(99,102,241,0.15); color: var(--fp-accent-text, var(--fp-accent)); }
-  .tool-tab-icon { display: inline-flex; align-items: center; justify-content: center; }
-  .tool-tab-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
-  .tool-tab-label { font-size: 12px; font-weight: 600; }
-  .tool-tab-desc  { font-size: 9.5px; opacity: 0.72; }
-
-  .tool-panel { flex: 1; overflow-y: auto; padding: 20px 28px 40px; max-width: 1350px; margin: 0 auto; width: 100%; box-sizing: border-box; }
-
-  .host-notice-box { margin-bottom: 14px; padding: 10px 14px; background: rgba(8,145,178,0.08); border: 1px solid rgba(8,145,178,0.28); border-radius: 8px; color: var(--fp-text); font-size: 12px; line-height: 1.5; }
-  .host-notice-box code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; background: var(--fp-surface2); border: 1px solid var(--fp-border); padding: 1px 4px; border-radius: 3px; color: var(--fp-cyan); }
-
-  .tool-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 16px; gap: 16px; flex-wrap: wrap; }
-  .tool-header h3 { font-size: 18px; font-weight: 700; margin-bottom: 4px; color: var(--fp-text-strong); }
-  .tool-header p  { font-size: 13px; color: var(--fp-text-muted); }
-  .tool-header code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; background: var(--fp-surface2); border: 1px solid var(--fp-border); padding: 1px 5px; border-radius: 3px; color: var(--fp-text); }
-
-  .file-count { font-size: 12px; color: var(--fp-text-muted); margin-bottom: 12px; padding: 8px 12px; background: var(--fp-surface); border: 1px solid var(--fp-border); border-radius: 8px; }
-  .file-list { display: flex; flex-direction: column; gap: 4px; }
-  .file-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; background: var(--fp-surface); border-radius: 8px; border: 1px solid var(--fp-border); transition: background 0.1s; }
-  .file-row:hover { background: var(--fp-surface2); }
-  .file-info { flex: 1; min-width: 0; }
-  .file-name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; color: var(--fp-text-strong); }
-  .file-path { font-size: 11px; color: var(--fp-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
-  .file-desc-sub { font-size: 11px; color: var(--fp-text-muted); line-height: 1.35; margin-top: 2px; }
-  .file-meta { font-size: 11px; color: var(--fp-text-muted); margin-top: 2px; }
-  .file-actions { display: flex; align-items: center; gap: 6px; }
-  .file-size { font-size: 13px; font-weight: 600; min-width: 64px; text-align: right; color: var(--fp-text-strong); }
-  .safe-badge    { font-size: 9px; padding: 1px 5px; border-radius: 3px; background: rgba(22,163,74,0.14); color: var(--fp-green); font-weight: 700; text-transform: uppercase; }
-  .caution-badge { font-size: 9px; padding: 1px 5px; border-radius: 3px; background: rgba(217,119,6,0.14); color: var(--fp-yellow); font-weight: 700; text-transform: uppercase; }
-  .dup-group { background: var(--fp-surface); border: 1px solid var(--fp-border); border-radius: 10px; margin-bottom: 8px; overflow: hidden; }
-  .dup-header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--fp-surface2); font-size: 12px; flex-wrap: wrap; color: var(--fp-text); }
-  .waste-badge { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: rgba(220,38,38,0.14); color: var(--fp-red); font-weight: 600; margin-left: auto; }
-  .dup-file { display: flex; align-items: center; gap: 8px; padding: 7px 12px; font-size: 12px; border-top: 1px solid var(--fp-border); color: var(--fp-text); }
-  .dup-label { min-width: 56px; color: var(--fp-text-muted); font-size: 10px; }
-  .dup-path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dup-file.recommended { background: rgba(22,163,74,0.06); }
-
-  .empty-tool { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 220px; text-align: center; padding: 24px; gap: 8px; }
-  .empty-icon  { color: var(--fp-text-muted); opacity: 0.7; margin-bottom: 4px; display: flex; align-items: center; justify-content: center; }
-  .empty-title { font-size: 15px; font-weight: 600; color: var(--fp-text-strong); }
-  .empty-sub   { font-size: 13px; color: var(--fp-text-muted); max-width: 360px; line-height: 1.5; }
-
-  .result-banner-card { background: var(--fp-surface); border: 1px solid var(--fp-border); border-radius: 10px; padding: 16px; margin-top: 8px; box-shadow: var(--fp-shadow-card); }
-  .banner-stat-row { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; }
-  .banner-stat { display: flex; flex-direction: column; }
-  .banner-val  { font-size: 22px; font-weight: 700; color: var(--fp-text-strong); }
-
-  .system-tools-hint { padding: 7px 14px; margin-bottom: 8px; background: rgba(99,102,241,0.08); border: 1px solid rgba(99,102,241,0.22); border-radius: 6px; font-size: 11px; color: var(--fp-accent-text); display: flex; align-items: center; gap: 6px; }
-
-  .spinner { border: 3px solid var(--fp-surface2); border-top-color: var(--fp-accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-
-  /* Cluster Navigation Toolbar */
-  .cluster-nav-toolbar {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 14px;
-    margin-bottom: 14px;
-    padding: 10px 14px;
-    background: var(--fp-surface, rgba(15, 23, 42, 0.75));
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    border: 1px solid var(--fp-border, rgba(255, 255, 255, 0.10));
-    border-radius: 12px;
-    flex-wrap: wrap;
-    box-shadow: var(--fp-shadow-card);
-  }
-  .cluster-nav-left {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .cluster-summary-pill {
-    font-size: 13px;
-    color: var(--fp-text-strong, #ffffff);
-  }
-  .cluster-summary-sub {
-    font-size: 11px;
-    color: var(--fp-text-muted);
-  }
-  .cluster-summary-sub strong {
-    color: var(--fp-accent-text, #a5b4fc);
-  }
-
-  /* Segmented Mode Control */
-  .group-mode-segmented {
-    display: inline-flex;
-    background: var(--fp-surface2, rgba(0, 0, 0, 0.35));
-    padding: 3px;
-    border-radius: 9px;
-    border: 1px solid var(--fp-border, rgba(255, 255, 255, 0.08));
-    gap: 2px;
-  }
-  .seg-btn {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    background: none;
-    border: none;
-    color: var(--fp-text-muted);
-    font-size: 11.5px;
-    font-weight: 500;
-    padding: 5px 11px;
-    border-radius: 7px;
-    cursor: pointer;
-    transition: all 0.15s ease;
-  }
-  .seg-btn:hover {
-    color: var(--fp-text-strong);
-    background: var(--fp-surface);
-  }
-  .seg-btn.active {
-    background: var(--fp-accent);
-    color: #ffffff;
-    font-weight: 600;
-    box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
-  }
-  .seg-icon {
-    display: inline-flex;
-    align-items: center;
-  }
-  .seg-count {
-    font-size: 10px;
-    background: rgba(255, 255, 255, 0.18);
-    padding: 1px 6px;
-    border-radius: 10px;
-  }
-
-  /* Container Cluster Cards */
-  .containers-list {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .container-cluster-card {
-    background: var(--fp-surface, rgba(15, 23, 42, 0.82));
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
-    border: 1px solid var(--fp-border, rgba(255, 255, 255, 0.10));
-    border-radius: 12px;
-    overflow: hidden;
-    box-shadow: var(--fp-shadow-card, 0 4px 20px rgba(0, 0, 0, 0.35));
-    transition: border-color 0.18s, box-shadow 0.18s;
-  }
-  .container-cluster-card:hover {
-    border-color: var(--fp-border-highlight, rgba(165, 180, 252, 0.35));
-  }
-
-  .container-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 12px 16px;
-    gap: 16px;
-    background: var(--fp-surface2, rgba(30, 41, 59, 0.45));
-    flex-wrap: wrap;
-  }
-  .container-identity {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex: 1;
-    min-width: 260px;
-  }
-  .btn-toggle-collapse {
-    background: none;
-    border: none;
-    color: var(--fp-text-muted);
-    font-size: 14px;
-    cursor: pointer;
-    width: 20px;
-    height: 20px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 4px;
-    transition: background 0.12s, color 0.12s;
-  }
-  .btn-toggle-collapse:hover {
-    background: var(--fp-surface);
-    color: var(--fp-text-strong);
-  }
-  .container-icon-box {
-    font-size: 18px;
-    width: 34px;
-    height: 34px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(99, 102, 241, 0.15);
-    border: 1px solid rgba(99, 102, 241, 0.30);
-    border-radius: 8px;
-    flex-shrink: 0;
-  }
-  .container-titles {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-    flex: 1;
-  }
-  .container-title-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .container-name {
-    font-size: 14px;
-    font-weight: 700;
-    color: var(--fp-text-strong, #ffffff);
-  }
-  .container-count-badge {
-    font-size: 10px;
-    font-weight: 600;
-    color: var(--fp-text-muted);
-    background: var(--fp-surface);
-    padding: 1px 7px;
-    border-radius: 6px;
-  }
-  .container-cat-badge {
-    font-size: 10px;
-    font-weight: 600;
-    padding: 1px 7px;
-    border-radius: 6px;
-    border: 1px solid transparent;
-  }
-  .container-path-row {
-    display: flex;
-    align-items: center;
-  }
-  .container-path-text {
-    font-size: 11px;
-    color: var(--fp-text-muted);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 480px;
-  }
-
-  .container-metrics-actions {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-  }
-  .container-size-block {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 1px;
-  }
-  .container-size-val {
-    font-size: 15px;
-    font-weight: 700;
-    color: var(--fp-cyan, #06b6d4);
-  }
-  .container-pct-label {
-    font-size: 10px;
-    color: var(--fp-text-muted);
-  }
-  .container-action-buttons {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .btn-action-ghost {
-    background: var(--fp-surface);
-    border: 1px solid var(--fp-border);
-    color: var(--fp-text);
-    padding: 5px 10px;
-    border-radius: 6px;
-    font-size: 11.5px;
-    cursor: pointer;
-    transition: all 0.15s;
-  }
-  .btn-action-ghost:hover {
-    background: var(--fp-surface2);
-    color: var(--fp-text-strong);
-  }
-  .btn-action-danger {
-    background: rgba(220, 38, 38, 0.14);
-    border: 1px solid rgba(220, 38, 38, 0.35);
-    color: var(--fp-red);
-    padding: 5px 10px;
-    border-radius: 6px;
-    font-size: 11.5px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.15s;
-  }
-  .btn-action-danger:hover {
-    background: var(--fp-red);
-    color: #ffffff;
-  }
-
-  /* Capacity Progress Bar */
-  .container-bar-track {
-    height: 3px;
-    background: var(--fp-surface2);
-    width: 100%;
-    overflow: hidden;
-  }
-  .container-bar-fill {
-    height: 100%;
-    border-radius: 0 2px 2px 0;
-    transition: width 0.3s ease;
-  }
-
-  /* Nested Files List */
-  .container-files-list {
-    display: flex;
-    flex-direction: column;
-    padding: 4px 8px 8px;
-    background: var(--fp-surface);
-  }
-  .nested-file-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 8px 10px;
-    border-radius: 7px;
-    border-bottom: 1px solid var(--fp-border);
-    transition: background 0.12s;
-  }
-  .nested-file-row:last-child {
-    border-bottom: none;
-  }
-  .nested-file-row:hover {
-    background: var(--fp-surface2);
-  }
-  .nested-file-icon {
-    font-size: 15px;
-    line-height: 1;
-    width: 22px;
-    text-align: center;
-  }
-  .nested-file-info {
-    flex: 1;
-    min-width: 0;
-  }
-  .nested-file-name {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--fp-text-strong, #f1f5f9);
-  }
-  .nested-file-name span {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .cat-micro-pill {
-    font-size: 9.5px;
-    font-weight: 600;
-    padding: 1px 6px;
-    border-radius: 4px;
-    border: 1px solid transparent;
-    flex-shrink: 0;
-  }
-  .container-folder-pill {
-    background: var(--fp-surface2);
-    border: 1px solid var(--fp-border);
-    color: var(--fp-text);
-    font-size: 10px;
-    padding: 1px 6px;
-    border-radius: 4px;
-    cursor: pointer;
-    transition: all 0.12s;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-  .container-folder-pill:hover {
-    background: var(--fp-accent);
-    color: #ffffff;
-    border-color: var(--fp-accent);
-  }
-  .nested-file-relpath {
-    font-size: 10.5px;
-    color: var(--fp-text-muted);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    margin-top: 2px;
-  }
-  .nested-file-meta {
-    font-size: 10px;
-    color: var(--fp-text-muted);
-    margin-top: 1px;
-  }
-  .nested-file-size-block {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 3px;
-    min-width: 76px;
-  }
-  .nested-file-size {
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--fp-text-strong, #ffffff);
-  }
-  .mini-proportion-track {
-    width: 60px;
-    height: 3px;
-    background: var(--fp-surface2);
-    border-radius: 2px;
-    overflow: hidden;
-  }
-  .mini-proportion-fill {
-    height: 100%;
-    border-radius: 2px;
-  }
-  .nested-file-actions {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-
-  @media (max-width: 640px) {
-    .file-row { flex-wrap: wrap; gap: 8px; }
-    .file-actions { width: 100%; justify-content: flex-end; }
-  }
-
-  /* Safety Assessment Filter Ribbon */
-  .safety-filter-ribbon {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 6px 14px;
-    margin-bottom: 12px;
-    background: var(--fp-surface, rgba(15, 23, 42, 0.65));
-    border: 1px solid var(--fp-border, rgba(255, 255, 255, 0.08));
-    border-radius: 8px;
-    font-size: 11.5px;
-    flex-wrap: wrap;
-  }
-  .safety-filter-label {
-    font-size: 10.5px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--fp-text-muted);
-    flex-shrink: 0;
-  }
-  .safety-chips-track {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .safety-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 3px 9px;
-    border-radius: 5px;
-    font-size: 11px;
-    font-weight: 600;
-    background: var(--fp-surface2);
-    border: 1px solid var(--fp-border);
-    color: var(--fp-text-muted);
-    cursor: pointer;
-    transition: all 0.12s ease;
-  }
-  .safety-chip:hover {
-    background: var(--fp-surface);
-    color: var(--fp-text-strong);
-  }
-  .safety-chip.active {
-    background: rgba(99, 102, 241, 0.18);
-    border-color: rgba(99, 102, 241, 0.5);
-    color: var(--fp-accent-text);
-  }
-  .safety-chip.safe.active {
-    background: rgba(22, 163, 74, 0.16);
-    border-color: rgba(22, 163, 74, 0.5);
-    color: var(--fp-green);
-  }
-  .safety-chip.review.active {
-    background: rgba(217, 119, 6, 0.16);
-    border-color: rgba(217, 119, 6, 0.5);
-    color: var(--fp-yellow);
-  }
-  .safety-chip.caution.active {
-    background: rgba(220, 38, 38, 0.16);
-    border-color: rgba(220, 38, 38, 0.5);
-    color: var(--fp-red);
-  }
-  .safety-chip-badge {
-    font-size: 9px;
-    padding: 1px 4px;
-    border-radius: 9999px;
-    background: var(--fp-surface);
-  }
-
-  /* Container & File Safety Badges */
-  .container-safety-pill {
-    font-size: 10px;
-    font-weight: 700;
-    padding: 2px 7px;
-    border-radius: 4px;
-    white-space: nowrap;
-    border: 1px solid transparent;
-  }
-  .container-safety-pill.safe_to_purge {
-    background: rgba(22, 163, 74, 0.14);
-    color: var(--fp-green);
-    border-color: rgba(22, 163, 74, 0.35);
-  }
-  .container-safety-pill.review_contents {
-    background: rgba(217, 119, 6, 0.14);
-    color: var(--fp-yellow);
-    border-color: rgba(217, 119, 6, 0.35);
-  }
-  .container-safety-pill.high_caution {
-    background: rgba(220, 38, 38, 0.14);
-    color: var(--fp-red);
-    border-color: rgba(220, 38, 38, 0.35);
-  }
-
-  .safety-micro-pill {
-    font-size: 9px;
-    font-weight: 600;
-    padding: 1px 5px;
-    border-radius: 3px;
-    white-space: nowrap;
-    border: 1px solid transparent;
-  }
-  .safety-micro-pill.safe_to_purge {
-    background: rgba(22, 163, 74, 0.12);
-    color: var(--fp-green);
-    border-color: rgba(22, 163, 74, 0.28);
-  }
-  .safety-micro-pill.review_contents {
-    background: rgba(217, 119, 6, 0.12);
-    color: var(--fp-yellow);
-    border-color: rgba(217, 119, 6, 0.28);
-  }
-  .safety-micro-pill.high_caution {
-    background: rgba(220, 38, 38, 0.12);
-    color: var(--fp-red);
-    border-color: rgba(220, 38, 38, 0.28);
-  }
-
-  .btn-action-safe {
-    background: rgba(22, 163, 74, 0.14);
-    border: 1px solid rgba(22, 163, 74, 0.4);
-    color: var(--fp-green);
-    font-size: 11px;
-    font-weight: 600;
-    padding: 4px 10px;
-    border-radius: 6px;
-    cursor: pointer;
-    transition: all 0.12s;
-    white-space: nowrap;
-  }
-  .btn-action-safe:hover {
-    background: var(--fp-green);
-    color: #ffffff;
-    box-shadow: 0 0 10px rgba(22, 163, 74, 0.35);
-  }
-
-  /* Archive Explainer Banner */
-  .archive-explainer-banner {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 10px 14px;
-    margin: 8px 12px 12px 12px;
-    border-radius: 8px;
-    background: rgba(217, 119, 6, 0.08);
-    border: 1px solid rgba(217, 119, 6, 0.28);
-    font-size: 11.5px;
-    line-height: 1.45;
-    color: var(--fp-text);
-  }
-  .archive-explainer-banner .banner-icon {
-    font-size: 18px;
-    flex-shrink: 0;
-  }
-  .archive-explainer-banner .banner-body strong {
-    color: var(--fp-text-strong);
-    display: block;
-    margin-bottom: 2px;
-  }
-
-  /* Camera & Recovery Section Tabs */
-  .camera-section-tabs {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 20px;
-    padding-bottom: 14px;
-    border-bottom: 1px solid var(--fp-border);
-    flex-wrap: wrap;
-  }
-
-  .camera-tab-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 9px 18px;
-    border-radius: 20px;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    background: var(--fp-surface2);
-    border: 1px solid var(--fp-border);
-    color: var(--fp-text-muted);
-    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  }
-
-  .camera-tab-pill:hover {
-    background: var(--fp-surface);
-    color: var(--fp-text-strong);
-    border-color: var(--fp-border-highlight);
-    transform: translateY(-1px);
-  }
-
-  .camera-tab-pill.active {
-    background: rgba(8, 145, 178, 0.16);
-    border-color: rgba(8, 145, 178, 0.5);
-    color: var(--fp-cyan);
-    box-shadow: 0 2px 12px rgba(8, 145, 178, 0.2);
-  }
+<style lang="postcss">
+  @import "./hygiene-tools/hygieneTools.css";
 </style>
