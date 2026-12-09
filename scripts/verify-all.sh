@@ -144,8 +144,10 @@ import sys
 root = pathlib.Path(".")
 skip_dirs = {".git", "node_modules", "target", ".svelte-kit", "dist"}
 
-# Build sensitive literals dynamically so this script contains zero PII/false-positive strings.
-pii_path = "/Users/" + "r/"
+# Generic checks with synthetic-fixture allowlists so this script contains zero personal info.
+user_home_re = re.compile(r"/Users/([A-Za-z0-9._-]+)/")
+allowed_home_users = {"demo", "test", "x", "user", "example", "runner"}
+personal_env_re = re.compile(r"\.claud" + r"e[/\\]\.env")
 browser_mock = "Browser" + "Mock"
 git_cmd_re = re.compile(r"Command::new\(\s*\"git\"\s*\)")
 chmod_666_re = re.compile(r"\bchmod\s+0?666\b")
@@ -220,13 +222,17 @@ for area in [root / "src-tauri", root / "crates"]:
             if git_cmd_re.search(line.split("//", 1)[0]):
                 git_cmd_hits.append(f"{p}:{idx}: {stripped}")
 
-# 9d. Zero personal path leaks in source/docs/dist
+# 9d. Zero personal path or private setup leaks in source/docs/dist
 for p in iter_files(root, include_dist=True):
     text = read_text_safe(p)
     if text is None:
         continue
     for idx, line in enumerate(text.splitlines(), 1):
-        if pii_path in line:
+        for m in user_home_re.finditer(line):
+            if m.group(1) not in allowed_home_users:
+                pii_hits.append(f"{p}:{idx}: {line.strip()}")
+                break
+        if personal_env_re.search(line):
             pii_hits.append(f"{p}:{idx}: {line.strip()}")
 
 # 9e. Zero BrowserMock strings in dist/

@@ -739,8 +739,8 @@ mod tests {
                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"#,
             params![
                 "/dev/disk4s1",
-                "/Volumes/200GBsd",
-                "200GBsd",
+                "/Volumes/SD_CARD",
+                "SD_CARD",
                 1700000000i64,
                 "fast_silicon",
                 256i64,

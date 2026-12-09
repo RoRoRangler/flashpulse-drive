@@ -1,234 +1,264 @@
-# FlashPulse Drive
+<div align="center">
 
-> **Native Apple Silicon & macOS storage analyzer, flash-health companion, and Direct-I/O diagnostics lab.**
+# ⚡ FlashPulse Drive
 
-![Target Platform](https://img.shields.io/badge/Target-Apple%20Silicon%20(M1--M4)%20%26%20macOS%2013%2B-0071e3?style=flat-square&logo=apple)
-![Universal Binary](https://img.shields.io/badge/Build-Universal%20(arm64%20%2B%20x86__64)-555?style=flat-square&logo=apple)
-![Rust Core](https://img.shields.io/badge/Rust-flashpulse--core-orange?style=flat-square&logo=rust)
-![Svelte 5](https://img.shields.io/badge/Svelte-5%20Runes-red?style=flat-square&logo=svelte)
-![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-green?style=flat-square)
+**Fast, private, hardware-native macOS storage health, speed testing, cleanup, and SD/flash forensics — 100% offline by default.**
 
----
+[![macOS 13+](https://img.shields.io/badge/macOS-13%2B%20(Apple%20Silicon%20%26%20Intel)-0071e3?style=flat-square&logo=apple)](https://github.com/RoRoRangler/flashpulse-drive/releases)
+[![Universal Binary](https://img.shields.io/badge/Binary-Universal%20(arm64%20%2B%20x86__64)-555555?style=flat-square&logo=apple)](https://github.com/RoRoRangler/flashpulse-drive/releases)
+[![Rust Core](https://img.shields.io/badge/Core-Rust%20%2B%20Tauri%20v2-orange?style=flat-square&logo=rust)](crates/flashpulse-core)
+[![Svelte 5](https://img.shields.io/badge/UI-Svelte%205%20Runes-ff3e00?style=flat-square&logo=svelte)](src/App.svelte)
+[![Formal Methods](https://img.shields.io/badge/Verified-Kani%20%2B%20Miri%20%2B%20Proptest-16a34a?style=flat-square&logo=checkmarx)](#formal-methods-adversarial-hardening--verification)
+[![License](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-2563eb?style=flat-square)](LICENSE-MIT)
 
-## Install in 30 Seconds (Drag & Drop)
+[**Install**](#-install-in-30-seconds) · [**What It Does**](#-what-does-it-actually-do) · [**Visual Tour**](#-visual-tour) · [**Privacy & Permissions**](#-privacy-safety--permissions) · [**Formal Methods**](#-formal-methods-adversarial-hardening--verification) · [**Build from Source**](#-build-from-source)
 
-1. Download the latest `FlashPulse Drive_<version>_aarch64.dmg` (Apple Silicon) or `universal.dmg` from **[GitHub Releases](https://github.com/RoRoRangler/flashpulse-drive/releases)**.
-2. Double-click the `.dmg` and drag **FlashPulse Drive** into your **Applications** folder.
-3. Open **FlashPulse Drive** from **Applications**.
+<br />
 
-> **macOS Gatekeeper Note:** Developer ID signed and notarized releases open directly with no warning. For unsigned community/local builds, macOS may prompt on first launch — simply **right-click (or Control-click) → Open**, or run `xattr -dr com.apple.quarantine "/Applications/FlashPulse Drive.app"` in Terminal.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/overview-light.png" />
+  <img src="docs/screenshots/overview-dark.png" alt="FlashPulse Drive Overview screen with 1-Click Speed Test and 4 quick-action cards" width="960" />
+</picture>
 
----
+<sub>Adapts automatically to macOS Dark and Light mode — zero background daemons, zero telemetry, open source.</sub>
 
-## Target Platform
-
-> **Built Specifically for Apple Silicon (M1–M4) & macOS 13+ (Ventura, Sonoma, Sequoia)**
->
-> FlashPulse Drive is engineered from the ground up around macOS storage primitives: **Apple Fabric NVMe SMART** telemetry, **4096-byte page-aligned `F_NOCACHE` DMA Direct-I/O** benchmarking, **IOKit** SD/USB bus & register inspection, **APFS Physical Store** resolution (`diskutil info -plist`), **`tmutil`** local snapshot management, and **macOS Keychain** secret isolation.
->
-> Intel (`x86_64-apple-darwin`) Macs are also supported via **Universal Binary CI releases** (`.github/workflows/release.yml`). Interested in Linux? See [Linux Open-Source Port Feasibility](#linux-open-source-port-feasibility) below.
+</div>
 
 ---
 
-## Overview
+## 🤔 What Does It Actually Do?
 
-**FlashPulse Drive** is a local-first macOS desktop utility built for creators, systems engineers, and storage-conscious Mac users who want clear visibility into SSD wear, SD card authenticity, volume space usage, and real physical throughput without background daemons or telemetry leaks.
+Storage tools usually fall into two extremes: overly vague "clean my Mac" apps or intimidating command-line diagnostics. **FlashPulse Drive** bridges both worlds in one native macOS app:
 
-### Simple by Default, Powerful When You Need It
+- **"Is this new SD card or SSD actually as fast as the label claims — or is it counterfeit?"**
+  Run a 1-click physical speed test or launch a non-destructive `F_NOCACHE` endurance write test to verify sustained throughput, catch fake SLC-cache "write cliffs," and verify every written byte matches what reads back.
+- **"Is my SSD or camera card starting to wear out before a trip or backup?"**
+  Read hardware SMART & SD Card Identification (`CID`) registers, dielectric wear/retention estimates, and live thermal modeling on every connected drive.
+- **"Where did 500 GB of my Mac's storage actually go?"**
+  Map folders in seconds with accurate macOS APFS space accounting (no inflated hard-link or firmlink double-counting), safely send junk to Trash, and clean camera metadata ghosts (`.DS_Store`, `._*`).
+- **"I accidentally formatted or deleted photos from an SD card — can I inspect it without writing to it?"**
+  Scan trash containers, orphaned camera chunks (`LOST.DIR`, `FOUND.*`), and embedded RAW JPEGs strictly **read-only**, saving recovered files only to a separate drive.
 
-Opening **FlashPulse Drive** greets you with an instant, Blackmagic-style **1-click speed test** alongside **4 clear, plain-language cards** (**Storage Map**, **Drive Health**, **Deep Clean**, and **File Recovery**) with readiness badges so anyone can understand their Mac's storage in seconds. Advanced silicon forensics, Direct-I/O `F_NOCACHE` stress labs, and ExFAT cluster sweeps stay cleanly tucked away until you plug in an external drive or choose to open them.
-
-### Key Capabilities
-
-- **Instant SQLite-Cached Storage Map**: Single-pass parallel directory scanner (`jwalk` + `rayon`) with physical-block accounting (`st_blocks * 512`), APFS firmlink pruning, and `(st_dev, st_ino)` hard-link deduplication.
-- **Silicon Health & SD Card Forensics**: Inspects Apple Fabric / NVMe SMART attributes, wear-leveling indicators, SD CRC7/CID registers, and flash endurance estimates.
-- **Direct-I/O `F_NOCACHE` Stress & Cluster Sweep Lab**: Measures physical flash throughput and latency bypassing the macOS unified buffer cache using page-aligned `AlignedBuffer` allocations and thermal-aware throttling (`WorkerCoordinator`). **Fast Silicon Sweep** is non-destructive by default. Physical `newfs_exfat` partition reformatting is **Experimental**, is available only on removable drives, and erases all data on the target after triple confirmation.
-- **Forensic File Recovery**: Carves embedded JPEGs and recovers files with strict `file_type().is_file()`, `!is_symlink()`, and cross-volume `st_dev` guards.
-- **System Hygiene Tools**: Surfaces oversized caches, duplicate files (`xxh3` / `sha256`), and local `tmutil` Time Machine snapshots with validated snapshot names.
+Everything is **simple on the first screen** (1-Click Speed Test + 4 plain-language task cards) while keeping deep silicon forensics, hardware register inspection, and Direct-I/O stress labs one click away when you want them.
 
 ---
 
-## Privacy, Offline-First Default & Multi-Provider BYOK
+## ⚡ Install in 30 Seconds
 
-FlashPulse Drive is **100% free and offline by default**. All disk scans, SMART diagnostics, cluster sweeps, SD forensics, and deterministic silicon health scoring run locally with zero network connections and zero accounts required.
+1. Download **`FlashPulse Drive_<version>_universal.dmg`** (runs natively on **Apple Silicon M1–M4** and **Intel Macs** on macOS 13 Ventura or newer) from [**GitHub Releases**](https://github.com/RoRoRangler/flashpulse-drive/releases).
+2. Double-click the `.dmg` and drag **FlashPulse Drive** into **Applications**.
+3. Launch **FlashPulse Drive** from **Applications**.
 
-### Optional Multi-Provider BYOK (Bring Your Own Key) Advisor
+> **macOS Gatekeeper Note (Unsigned Open-Source Builds):** Community builds shipped via GitHub Releases are reproducible `--no-sign` universal binaries built in GitHub Actions with `SHA-256` checksums (`sha256sums.txt`). On first launch, macOS may ask for confirmation — simply **Control-click (right-click) → Open**, or run:
+> ```bash
+> xattr -dr com.apple.quarantine "/Applications/FlashPulse Drive.app"
+> ```
 
-If you choose to configure an optional API key in **AI Advisor Settings**, FlashPulse Drive supports four HTTPS endpoints:
+---
 
-| Provider | Endpoint | Status |
+## 🖼️ Visual Tour
+
+### 1. Drive Health, Wear & Hardware Telemetry
+Track remaining flash endurance, cluster geometry alignment, controller bus capabilities, and unibody thermal conduction estimates in real time — adapting cleanly to macOS Dark and Light themes.
+
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/health-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/health-light.png" />
+  <img src="docs/screenshots/health-dark.png" alt="Drive Health view displaying health score ring, temperature, dielectric oxide life, data retention, and ExFAT alignment banner" width="940" />
+</picture>
+</div>
+
+- **Apple Fabric NVMe & Host SMART:** Reads controller wear indicators, power-on hours, and thermal headroom via macOS IOKit (and optional `smartctl`).
+- **SD / USB Card Forensics (`IOKit` CID/CSD):** Extracts manufacturing date (`MDT`), vendor OID, bus mode (`UHS-I` / `UHS-II`), and optimal ExFAT allocation block sizing (`128 KB – 512 KB` for 4K/8K video and local AI weights).
+
+---
+
+### 2. Direct-I/O `F_NOCACHE` Stress Testing & 6 Empirical Flash Tells
+Most macOS speed benchmarks measure RAM cache rather than physical flash silicon. FlashPulse Drive allocates 4096-byte page-aligned DMA buffers (`AlignedBuffer`) with `fcntl(F_NOCACHE)` and throttles safely under high load via a monotonic `WorkerCoordinator`.
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/stress-lab-dark.png" alt="Continuous Endurance Stress Test Lab with H2testw/F3-style bit-exact verification" />
+      <br />
+      <sub><b>Continuous Endurance Torture Test</b> — Multi-tier writes (`4 KB` random to `64 MB` cinema streams), buffer dropout detection, and optional H2testw/F3 bit-exact integrity verification.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/flash-tells-dark.png" alt="The 6 Flash Health Tells microcontroller and latency jitter diagnostics" />
+      <br />
+      <sub><b>6 Empirical Flash Tells</b> — Non-destructive FTL microcontroller heuristics grounded in peer-reviewed NAND failure research (ISPP jitter, wear-leveling tiering, thermal trapping).</sub>
+    </td>
+  </tr>
+</table>
+
+- **Fast Silicon Chunk Sweep (Non-Destructive by Default):** Benchmarks multiple cluster chunk sizes on active media **without erasing files**.
+- **Cluster Sweep Reformat Lab (Experimental, External Drives Only):** Optional `newfs_exfat` sweep strictly locked behind boot-disk physical-store isolation, a 60-second single-use backend approval token, typed volume confirmation, and single-use macOS Admin elevation.
+
+---
+
+### 3. Storage Map, Deep Clean, Smart Tips & Read-Only Recovery
+Scan entire volumes fast with SQLite delta caching, inspect real physical disk consumption, and fix removable-media quirks without risking protected files.
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/storage-map-light.png" alt="Storage Map in macOS Light theme with Flash Science learning card" />
+      <br />
+      <sub><b>SQLite-Cached Storage Map</b> — Single-pass parallel Rust scanner (`jwalk` + `rayon`) with physical-block clamping (`st_blocks * 512`), APFS firmlink pruning, and `(st_dev, st_ino)` hard-link deduplication.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/smart-tips-dark.png" alt="Smart Tips actionable recommendations for external SD card geometry and metadata hygiene" />
+      <br />
+      <sub><b>Actionable Smart Tips & Deep Clean</b> — Action-oriented diagnostics for cluster alignment, hidden macOS finder forks (`.Spotlight-V100`, `._*`), duplicate hashing (`xxh3`), and validated `tmutil` snapshots.</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+### 4. Solid-State Physics & Vintage Mechanical Drive Museum
+Explore why flash cells lose charge over unpowered storage time using live Arrhenius temperature modeling — or take a break inside the **Mechanical Drive Museum (1944–2026)** (`⌘⇧M`) with synthesized WebAudio actuator acoustics from punched paper tape to IBM 350 RAMAC.
+
+<div align="center">
+  <img src="docs/screenshots/dielectric-light.png" alt="Dielectric Fatigue and Quantum Tunneling Inspector modal in Light theme" width="880" />
+  <br />
+  <sub><b>Dielectric Fatigue & Physics Inspector (`⌘P`)</b> — Interactive tunnel-oxide retention explorer + peer-reviewed citations (`Flash Research Library`).</sub>
+</div>
+
+---
+
+## 🔒 Privacy, Safety & Permissions
+
+<div align="center">
+  <img src="docs/screenshots/security-shield-dark.png" alt="Security Defense Shield showing 8 active guardrails and zero bypasses" width="860" />
+</div>
+
+### 100% Free & Offline by Default
+All scans, SMART telemetry reads, Direct-I/O benchmarks, cluster sweeps, SD forensics, and scoring run **entirely on your Mac**. No analytics SDKs, no crash uploaders, no accounts, and zero outbound network calls by default.
+
+<details>
+<summary><b>Optional Multi-Provider BYOK (Bring Your Own Key) Advisor</b> — strictly opt-in, macOS Keychain-only, SSRF-checked</summary>
+
+If you choose to connect an external AI advisor (`⌘J`), FlashPulse Drive supports four HTTPS endpoints:
+
+| Provider | Endpoint | Isolation |
 | :--- | :--- | :--- |
-| **TypeSafe JEV** | `https://api.typesafe.ai/v1/systemone` | Built-in preset |
+| **TypeSafe JEV** | `https://api.typesafe.ai/v1/systemone` | Built-in preset (independent third-party service) |
 | **SubQ Decision Engine** | `https://api.subq.ai/v1/evaluate` | Built-in preset (`subq.ai`) |
-| **Cloudflare Clef / Worker** | User-configured `https://...` Worker URL | Built-in preset (SSRF-checked) |
-| **Custom HTTPS** | Any custom `https://...` endpoint | User-defined (SSRF-checked) |
+| **Cloudflare Clef / Worker** | User-configured `https://...` URL | Validated via `validate_https_endpoint` (SSRF-blocked) |
+| **Custom HTTPS** | Any private/team `https://...` endpoint | Validated via `validate_https_endpoint` (SSRF-blocked) |
 
-> **Disclosure:** TypeSafe JEV is an independent third-party service with no affiliation to the FlashPulse Drive author. It is one of several equal options and is never contacted unless you add a key.
+- **Keychain-only storage:** API keys live strictly in the **macOS Keychain** (`security -i` via stdin), never in SQLite or logs.
+- **Zero CLI argument exposure:** Outbound `curl` calls never put secrets on the process command line (reads from a short-lived `0600` config file instead).
+- **Redacted telemetry + Verbatim Inspector:** Volume labels and user paths are redacted before sending; **Decision Advisor → Telemetry Log** lets you copy and verify the exact sanitized JSON exchange byte-for-byte.
 
-**What you gain by adding a key:**
-- AI-synthesized storage health interpretations combining SMART wear metrics, thermal throttling behavior, and benchmark curves.
-- Contextual cleanup and ExFAT cluster-sizing recommendations tailored to your workload.
-- Plain-language anomaly explanations when SD cards or external NVMe enclosures show counterfeit or degraded behavior.
+</details>
 
-**Security guarantees when BYOK is enabled:**
-- Keys are stored **exclusively in the native macOS Keychain** (`security -i` via stdin) and never persisted in SQLite or logs (any legacy plaintext column is scrubbed automatically).
-- Keys are **never passed on the command line** (hidden from `ps aux`); outbound `curl` probes read the `Authorization` header from a short-lived `0600` temporary config file.
-- Custom endpoints are validated by `validate_https_endpoint` to enforce `https://` and block loopback/private/link-local SSRF targets.
-- Volume labels and personal directory paths are redacted before telemetry leaves your Mac.
+### Transparent macOS Permissions
+Every permission prompt in the UI discloses **(1) why we ask**, **(2) what it unlocks**, and **(3) how to turn it off later**:
 
-### Live Advisor Telemetry Inspector (Sent & Received)
-
-Don't take privacy claims on faith — verify every byte yourself inside **Decision Advisor** (`⌘J`) or directly from the native macOS menu bar (**Help → Inspect Advisor Telemetry Log**):
-
-- **Verbatim Sent & Received JSON**: Inspect the exact outbound request payload and inbound advisor response side by side.
-- **Verify `volume_name` Redaction**: Confirm that real disk labels and personal paths are redacted before leaving your Mac.
-- **Verify Zero API Key Logging**: Confirm that Keychain-backed API keys and `Authorization` headers never appear anywhere in the inspector or local logs.
-- **Copy or Clear Anytime**: Copy the sanitized JSON exchange for your own audit or clear the in-session log with one click.
-
----
-
-## Permissions Transparency Table
-
-Every permission prompt in the app explains **(1) why we ask**, **(2) what features you gain**, and **(3) how to turn it off later**:
-
-| Permission | Why We Ask | Features Unlocked | How to Turn Off / Revoke |
+| Permission | Why It Is Needed | Features Unlocked | How to Revoke |
 | :--- | :--- | :--- | :--- |
-| **Full Disk Access** | Required by macOS TCC to read protected application/system directories and APFS volume metadata for accurate size accounting. | Complete Storage Map, Deep Clean & Hygiene scans | `System Settings > Privacy & Security > Full Disk Access` -> toggle off **FlashPulse Drive**. |
-| **Removable Volumes** | Required by macOS TCC to enumerate, probe, and read/write external USB drives and SD/CFexpress card readers under `/Volumes`. | SD Card Forensics, Direct-I/O Stress Lab, Format & Cluster Sweep Lab, File Recovery | `System Settings > Privacy & Security > Files and Folders` -> toggle off **Removable Volumes** (or eject the drive). |
-| **Single-Use Admin Elevation** | Required by macOS to execute privileged disk utilities (`newfs_exfat`, `trimforce`) on raw removable partitions without weakening `/dev/rdisk*` permissions. | ExFAT Cluster Formatting & TRIM execution | Explicit macOS Touch ID / password prompt per action; cancel anytime — no background daemon or persistent root helper is installed. |
-| **Optional Network / Keychain** | Required only if you opt into the optional BYOK AI Advisor and save a provider key. | Cloud-assisted diagnostic explanations & recommendations | Remove the key in **AI Advisor Settings** (which deletes the macOS Keychain entry) and/or delete the item in **Keychain Access**. |
+| **Full Disk Access** | Required by macOS TCC to inspect protected app directories and accurate APFS metadata. | Complete Storage Map & Deep Clean scans | `System Settings → Privacy & Security → Full Disk Access` |
+| **Removable Volumes** | Required by macOS TCC to access external USB/SSD/SD cards under `/Volumes`. | SD Forensics, Direct-I/O Stress Lab, Format Lab, Recovery | `System Settings → Privacy & Security → Files and Folders` |
+| **Single-Use Admin Elevation** | Runs scoped privileged tools (`newfs_exfat`, `trimforce`) without loosening raw `/dev/rdisk*` permissions. | Experimental ExFAT Reformatting & TRIM | macOS Touch ID / password per action; no persistent daemon |
+| **Optional Network / Keychain** | Used **only** if you add an optional BYOK Advisor API key (`⌘J`). | Remote advisor second opinions | Clear key in Advisor settings or remove from **Keychain Access** |
 
 ---
 
-## Formal Methods, First-Principles Security & How to Check Our Work
+## 🧪 Formal Methods, Adversarial Hardening & Verification
 
-### What This Means for Your Data
+Storage utilities operate one bug away from erasing a boot container or causing memory corruption during raw block I/O. Instead of scattering checks across UI handlers, FlashPulse Drive centralizes safety-critical invariants inside a pure, zero-GUI Rust crate — **[`crates/flashpulse-core`](crates/flashpulse-core)** — invoked by **`src-tauri/`** as a single source of truth.
 
-Storage utilities sit one mistake away from corrupting a boot partition or leaking private filesystem paths. Rather than scattering ad-hoc regexes across Tauri commands, FlashPulse Drive concentrates its safety-critical logic inside a pure, zero-GUI Rust crate — **`crates/flashpulse-core`** — which **`src-tauri/` calls directly as a single source of truth**:
+### Key Architectural Safeguards
 
-- **Your boot disk stays firewalled**: Every removable-drive check resolves APFS container physical backing stores back to their physical whole disks before allowing format or sweep commands.
-- **No memory corruption during Direct-I/O**: Page-aligned buffers (`AlignedBuffer`) are proven free of allocator mismatches, out-of-bounds reads, and zero-size dangling-pointer UB.
-- **No silent worker races**: Stress-test cancellation and thermal throttling follow a monotonic finite-state coordinator (`WorkerCoordinator`) tested under multithreaded barrier contention.
+- **Fail-Closed APFS Boot-Container Firewall (`os_traits.rs`):** Resolves synthesized APFS volumes (`disk3` → `disk0s2` physical store) via `diskutil info -plist` (`APFSPhysicalStores`, `ParentWholeDisk`, `APFSContainerReference`). Refuses any destructive operation if boot resolution is missing, malformed, or conflicting.
+- **Single-Use Approval Token & Pre-Format Revalidation ([`docs/format-safety.md`](docs/format-safety.md)):** Every destructive reformat requires a 60-second, single-use, scope-bound backend token paired with pre-format unmount checks and BSD partition identity revalidation.
+- **Scoped Privileged Elevation:** Never runs `chmod 666` on `/dev/rdisk*`. Executes privileged commands via parameterized single-use AppleScript (`on run argv`) and validated BSD nodes matching `^/dev/disk[0-9]+(s[0-9]+)?$`.
+- **Deletion, Recovery & Cleanup Guards ([`docs/deletion-safety.md`](docs/deletion-safety.md)):** Validates non-symlink regular files (`file_type().is_file()` & `!is_symlink()`), preserves trailing filename bytes verbatim when validating Trash paths, pins external directory walks to `st_dev`, and refuses cross-mount leakage.
+- **Crash-Safe SQLite Migration:** Legacy database imports use `rusqlite::backup::Backup`, run `PRAGMA integrity_check`, and atomically swap files only on verified success.
+- **Formal Direct-I/O Buffer & Concurrency FSM (`aligned_buffer.rs`, `worker_fsm.rs`):** `AlignedBuffer` guarantees identical allocator `Layout` invariants across threads and zero-size safety (`PageAlignedMarker`); `WorkerCoordinator` enforces monotonic state transitions under multi-threaded barriers.
 
-### Real Development & Adversarial Audit Story (Git History)
+### Independent Verification Matrix
 
-Across **54+ commits over 13 active engineering days (Sep 2 – Dec 1, 2026)**, we ran dedicated multi-pass adversarial security and architecture audits (`7a3cb53`, `eb1c4b8`, and earlier P0 hardening passes) specifically hunting for failure modes common in modern AI-assisted codebases:
-
-1. **`chmod 666` raw disk permission leak**: Replaced temporary `chmod 666` on `/dev/rdisk*` devices with a single scoped elevated `osascript` call (`on run argv` + `quoted form of`), keeping raw device permissions intact.
-2. **APFS synthesized-container `disk3 -> disk0s2` bypass**: Closed a bypass where a synthesized APFS container disk ID (e.g., `disk3`) differed from `disk0`; `collect_boot_backing_disks` and `extract_apfs_backing_whole_disks_from_dict` now traverse `APFSPhysicalStores`, `ParentWholeDisk`, and `APFSContainerReference` to block every physical/container disk backing `/` or `/System/Volumes/Data`.
-3. **Dead file-vs-directory recovery guard**: Hardened `commands/recovery.rs` with strict `file_type().is_file()`, `!is_symlink()`, and cross-volume `st_dev` verification so directory or symlink entries cannot trigger unintended cross-mount reads or writes.
-4. **`AlignedBuffer` allocator-mismatch UB**: Fixed allocator layout mismatches and zero-size pointer handling by extracting `AlignedBuffer` into `crates/flashpulse-core/src/aligned_buffer.rs` with identical `Layout` allocation/deallocation and a `PageAlignedMarker` for `size == 0`.
-5. **`ps aux` key exposure + plaintext SQLite mirror**: Removed API keys from CLI arguments (replaced with `0600` temporary `curl -K` config files), scrubbed legacy plaintext SQLite storage, and isolated credentials strictly inside macOS Keychain.
-6. **5× scanner double-counting**: Eliminated inflated macOS APFS space totals (`925a7e8`, `7a3cb53`) using physical block clamping (`st_blocks * 512`), `(st_dev, st_ino)` hard-link deduplication, and firmlink / `/Volumes` boundary pruning.
-7. **Tautological tests**: Replaced vacuous self-asserting checks with real invariant suites (`proptest`, `MockDiskRunner` plist fault-injection tests, multithreaded `WorkerCoordinator` contention tests, and `vitest` frontend specs).
-
-### Check Our Work Yourself
-
-Run the full verification suite locally with one command:
+Run the entire local verification gate with one command:
 
 ```bash
 ./scripts/verify-all.sh
 ```
 
-Here is an honest breakdown of what runs automatically on **every PR / CI** versus what is **optional locally**:
-
-| Check | Command | Scope & Coverage | Where It Runs |
+| Verification Layer | Command | Verified Scope | Where It Runs |
 | :--- | :--- | :--- | :--- |
-| **Rust Formatting** | `cargo fmt --all -- --check` | Workspace-wide formatting consistency | Every PR (CI) + `verify-all.sh` |
-| **Strict Lints** | `cargo clippy --workspace --all-targets -- -D warnings` | Zero-warning lint policy across core, backend & tests | Every PR (CI) + `verify-all.sh` |
-| **Rust Test Suite** | `cargo test --workspace` | Unit tests, **11 `proptest` property tests across 4 modules**, **7 `MockDiskRunner` plist fault-injection tests**, and multithreaded `WorkerCoordinator` FSM barrier tests | Every PR (CI) + `verify-all.sh` |
-| **Miri UB Analyzer** | `cargo +nightly miri test -p flashpulse-core` | Strict provenance, `AlignedBuffer` drop/cross-thread safety, zero-UB byte carving | **Every PR on CI** (Ubuntu `rust-core-formal`) + `verify-all.sh` when nightly+miri is installed (otherwise cleanly marked `SKIPPED`) |
-| **Svelte Type Check** | `npm run check` | Full TypeScript & Svelte 5 rune diagnostics (`svelte-check`) | Every PR (CI) + `verify-all.sh` |
-| **Frontend Tests** | `npm test` | `vitest` behavioral & schema/type unit tests | Every PR (CI) + `verify-all.sh` |
-| **Production Build** | `npm run build` | `vite build` production bundle verification | Every PR (CI) + `verify-all.sh` |
-| **Static Security & PII Hygiene** | `python3` gate in `./scripts/verify-all.sh` | Verifies 0 `chmod 666` command invocations, 0 `{@html` XSS sinks in `src/`, 0 `Command::new("git")` in Rust, 0 personal home paths, and 0 `BrowserMock` contamination in `dist/` | `verify-all.sh` (local & release audit) |
-| **Kani Bounded Model Checking** | `cargo kani -p flashpulse-core` | **6 `#[cfg(kani)]` formal proofs** (buffer alignment invariants, JPEG SOI/EOI carving bounds, CRC7 `<= 0x7F`, BSD partition & APFS label guards) | **Optional local** (`verify-all.sh` runs if `cargo-kani` is installed, otherwise prints setup instructions and marks `SKIPPED`) |
+| **Rust Format & Strict Clippy** | `cargo fmt --all -- --check` & `cargo clippy --workspace --all-targets -- -D warnings` | Zero-warning lint policy across core, Tauri backend & tests | CI (PR/push) + `verify-all.sh` |
+| **Unit, Property & Fault-Injection Tests** | `cargo test --workspace` | **133 passing tests** (**36** in `flashpulse-core` incl. `proptest` & `MockDiskRunner` plist fault-injection + **97** in `src-tauri`; 1 physical `/Volumes/LABTEST` test ignored without lab hardware) | CI (`macos-15`) + `verify-all.sh` |
+| **Miri Undefined Behavior Analyzer** | `cargo +nightly miri test -p flashpulse-core` | Strict provenance, `AlignedBuffer` cross-thread drop invariants, zero-UB byte carving | CI (`ubuntu-latest`) + optional local |
+| **Kani Bounded Model Checking** | `cargo kani -p flashpulse-core` | **8 `#[kani::proof]` harnesses** across `aligned_buffer` (2), `carving` (3), `validation` (2), and `worker_fsm` (1) | CI (`ubuntu-latest`, Kani `0.68.0`) + optional local |
+| **Frontend Diagnostics, Tests & Build** | `npm run check && npm test && npm run build` | `svelte-check` (**0** errors/warnings), Vitest (**10** safety/byte-format specs), Vite production bundle | CI (`ubuntu-latest`) + `verify-all.sh` |
+| **Static Security & PII Hygiene Gate** | Python gate in `verify-all.sh` | Asserts **0** `chmod 666`, **0** `{@html` XSS sinks in `src/`, **0** `Command::new("git")`, **0** home-path leaks, **0** `BrowserMock` in `dist/` | `verify-all.sh` |
 
-To install the optional formal tools locally:
+<details>
+<summary>Optional local setup commands for Miri & Kani</summary>
 
 ```bash
-# Miri (Undefined Behavior & strict provenance)
+# Nightly Miri (Undefined Behavior & strict provenance)
 rustup toolchain install nightly --component miri
-cargo +nightly miri test -p flashpulse-core
+MIRIFLAGS="-Zmiri-disable-isolation" PROPTEST_CASES=16 cargo +nightly miri test -p flashpulse-core
 
-# Kani (Bounded Model Checking)
+# Kani (Bounded Model Checking — tested with kani-verifier 0.68.0)
 cargo install --locked kani-verifier && cargo kani setup
-cargo kani -p flashpulse-core
+cargo kani -p flashpulse-core --output-format=terse
 ```
 
----
-
-## Linux Open-Source Port Feasibility
-
-**Can FlashPulse Drive be ported to Linux?**
-**Yes — ~75–80% of the codebase is already cross-platform.**
-
-- **`crates/flashpulse-core`**: 100% OS-agnostic pure Rust (already runs and passes `cargo test` + `Miri` on `ubuntu-latest` in CI).
-- **UI & IPC Stack**: Tauri v2, Svelte 5, TypeScript, and ECharts run natively on Linux (WebKitGTK).
-- **Core Backend Crates**: `rusqlite` (bundled SQLite), `jwalk` / `rayon` parallel scanner, `sysinfo`, `xxhash-rust`, and `sha2` already compile cross-platform.
-
-What remains is a **focused ~1–2 week OS-adapter layer** (`LinuxDiskCommandRunner` behind `flashpulse_core::os_traits::DiskCommandRunner` plus `#[cfg(target_os = "linux")]` system probes):
-
-| macOS Primitive (Current) | Linux Adapter Equivalent (Port Target) |
-| :--- | :--- |
-| `diskutil info -plist` | `lsblk -J` / `udisksctl` |
-| `fcntl(F_NOCACHE)` | `open(..., O_DIRECT)` |
-| `newfs_exfat` | `mkfs.exfat` (`exfatprogs`) |
-| `osascript` (single-use elevation) | `pkexec` / polkit |
-| macOS Keychain (`security -i`) | `libsecret` (`secret-service` / `oo7`) |
-| `ioreg` / `system_profiler` | `/sys/block` + `udevadm` |
-| `smartctl -j` | Identical (`smartctl -j` via `smartmontools`) |
-
-Contributions exploring a `LinuxDiskCommandRunner` implementation are welcome — see [ARCHITECTURE.md](ARCHITECTURE.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+</details>
 
 ---
 
-## Build & Release Instructions
+## 🛠️ Build from Source
 
-1. **Prerequisites**: Node.js 20+, Rust stable (plus optional `nightly` + `miri` / `cargo-kani`), macOS 13+ (Xcode Command Line Tools).
-2. **Install Dependencies**:
-   ```bash
-   npm ci
-   ```
-3. **Browser Development Mode (Mock Backend)**:
-   ```bash
-   npm run dev
-   ```
-4. **Tauri Native macOS Development**:
-   ```bash
-   npm run tauri dev
-   ```
-5. **Production App Bundle Only**:
-   ```bash
-   npx tauri build --bundles app
-   ```
-   *(Binary name: `flashpulse-drive`, App bundle: `FlashPulse Drive.app`)*
-6. **Build a Distributable Drag-and-Drop `.dmg` Release**:
-   ```bash
-   ./scripts/build-dmg.sh
-   ```
-   Runs `./scripts/verify-all.sh` first, then builds both `.app` and `.dmg` (`npx tauri build --bundles app,dmg`), automatically passing `--no-sign` when `APPLE_SIGNING_IDENTITY` is unset (or signing when configured), and prints the generated `.dmg` path, size, and `shasum -a 256` checksum ready for GitHub Releases. Pass `--skip-verify` for fast local packaging iterations:
-   ```bash
-   ./scripts/build-dmg.sh --skip-verify
-   ```
+### Prerequisites
+- **macOS 13+** (Xcode Command Line Tools)
+- **Node.js 22+** (`npm ci`)
+- **Rust 1.100.1+** (for Universal builds, install both targets via `rustup target add aarch64-apple-darwin x86_64-apple-darwin`)
+
+### Development & Local Packaging
+
+```bash
+# 1. Install frontend dependencies
+npm ci
+
+# 2. Browser UI development preview (mock backend)
+npm run dev
+
+# 3. Full native Tauri macOS development app
+npm run tauri dev
+
+# 4. Run full verification suite before pushing
+./scripts/verify-all.sh
+
+# 5. Build Universal macOS .app & drag-and-drop .dmg (arm64 + x86_64)
+./scripts/build-dmg.sh --universal
+```
+
+- Pass `--skip-verify` to `./scripts/build-dmg.sh` for fast local packaging iterations after checks pass.
+- Developer ID signing & notarization are automatically enabled when `APPLE_SIGNING_IDENTITY` and notarization credentials are set; otherwise `--no-sign` produces an unsigned community bundle with a verified `SHA-256` checksum.
 
 ---
 
-## License
+<details>
+<summary>🐧 Linux Open-Source Port Roadmap (~75–80% already cross-platform)</summary>
 
-You may use this software under either the [Apache License 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), at your option.
+- **`crates/flashpulse-core`**: 100% OS-agnostic pure Rust (already passes `cargo test`, `Miri`, and `Kani` on `ubuntu-latest` in CI).
+- **UI & Persistence**: Tauri v2, Svelte 5, TypeScript, ECharts, `rusqlite`, `jwalk`/`rayon`, `sysinfo`, `xxhash-rust`, and `sha2` already compile cross-platform.
+- **Remaining OS Adapter (~1–2 weeks):** Implement `LinuxDiskCommandRunner` behind `flashpulse_core::os_traits::DiskCommandRunner` mapping `lsblk -J`, `O_DIRECT`, `mkfs.exfat`, `pkexec`/polkit, `libsecret`/`oo7`, `/sys/block`, and `smartctl -j`. See [ARCHITECTURE.md](ARCHITECTURE.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
-The “FlashPulse Drive” name and logo are not licensed for use by forks to imply endorsement.
+</details>
 
-## Editions & Trust Center (App Store vs. Direct `.dmg`)
+---
 
-| Capability | Mac App Store | iOS / iPadOS App Store | Direct notarized .dmg Pro Lab |
-| --- | --- | --- | --- |
-| Speed test and Fast Silicon Chunk Sweep | App Sandbox Storage | App Sandbox Storage | Local speed test and removable-drive sweep |
-| Storage map | Accessible folders | Accessible folders | Accessible folders and volumes |
-| Raw SMART telemetry | No | No | Compatible drives |
-| Exhaustive Multi-Reformat | No | No | Eligible removable media |
-| Time Machine snapshot management | No | No | Local snapshots |
-| Advisor | Local only | Local only | Local or optional HTTPS provider |
+## 📄 License & Trust Documentation
 
-[Open-source Trust Center](TRUST.md) · [Privacy policy](PRIVACY.md) · [Support](SUPPORT.md)
+Licensed under either the **[Apache License 2.0](LICENSE-APACHE)** or the **[MIT License](LICENSE-MIT)** at your option. The “FlashPulse Drive” name and brand assets are not licensed for forks to imply endorsement.
+
+**[Open-Source Trust Center](https://rororangler.github.io/flashpulse-drive/trust/)** · **[Trust Policy](TRUST.md)** · **[Security Policy](SECURITY.md)** · **[Privacy Policy](PRIVACY.md)** · **[Support](SUPPORT.md)** · **[Architecture](ARCHITECTURE.md)**

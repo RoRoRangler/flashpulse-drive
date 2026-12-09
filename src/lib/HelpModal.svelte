@@ -171,7 +171,7 @@
                 With large clusters, the filesystem index table has 8x fewer entries to look up. The card controller can stream huge contiguous bursts of data directly through the UHS bus without stopping to check fragmented pointers. Reading does not erase or wear out flash blocks, so large clusters provide maximum uninhibited read throughput!
               </div>
               <div class="advisor-current-check">
-                🔍 <strong>Checking Your Current SD Card:</strong> If FlashPulse Drive detects your card (like <code>200GBSD-2MB</code>) is currently using <strong>256 KB ExFAT</strong>, you are <strong>already in the top 1% optimal setup for reading AI models</strong>! You do NOT need to reformat.
+                🔍 <strong>Checking Your Current SD Card:</strong> If FlashPulse Drive detects your card (like <code>SD_CARD</code>) is currently using <strong>256 KB ExFAT</strong>, you are <strong>already in the top 1% optimal setup for reading AI models</strong>! You do NOT need to reformat.
               </div>
             </div>
 

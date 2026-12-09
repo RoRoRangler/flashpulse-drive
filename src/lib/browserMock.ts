@@ -24,8 +24,8 @@ if (typeof window !== "undefined" && !(window as any).__TAURI_INTERNALS__) {
       media_name: "Apple SSD AP1024Z",
     },
     {
-      name: "64gb-red",
-      mount_point: "/Volumes/64gb-red",
+      name: "CAMERA_SD",
+      mount_point: "/Volumes/CAMERA_SD",
       total_space: 64 * 1000 * 1000 * 1000,
       available_space: 48 * 1000 * 1000 * 1000,
       used_space: 16 * 1000 * 1000 * 1000,
@@ -124,7 +124,7 @@ if (typeof window !== "undefined" && !(window as any).__TAURI_INTERNALS__) {
         }
 
         case "get_drive_locks": {
-          // If checking 64gb-red, return empty or mock locks
+          // If checking CAMERA_SD, return empty or mock locks
           return [];
         }
 
@@ -137,7 +137,7 @@ if (typeof window !== "undefined" && !(window as any).__TAURI_INTERNALS__) {
           const result: FilesystemCheckResult = {
             passed: true,
             summary: "Volume structures verified clean (cluster chains, partition map, allocation tables valid)",
-            output: "Checking volume /Volumes/64gb-red\n** /dev/rdisk6s1\n** Phase 1 - Checking Volume Info\n** Phase 2 - Checking Volume Bitmap\n** Phase 3 - Checking Directory Hierarchy\n** Phase 4 - Checking Cluster Chains\nVerification completed successfully (0 issues found).",
+            output: "Checking volume /Volumes/CAMERA_SD\n** /dev/rdisk6s1\n** Phase 1 - Checking Volume Info\n** Phase 2 - Checking Volume Bitmap\n** Phase 3 - Checking Directory Hierarchy\n** Phase 4 - Checking Cluster Chains\nVerification completed successfully (0 issues found).",
             exit_code: 0,
           };
           return result;
@@ -435,15 +435,15 @@ if (typeof window !== "undefined" && !(window as any).__TAURI_INTERNALS__) {
           return {
             mount_point: mount,
             scan_timestamp: now - 7200, // scanned 2 hours ago
-            total_bytes: mount === "/Volumes/64gb-red" ? 14.9 * 1024 * 1024 * 1024 : 370 * 1024 * 1024 * 1024,
-            file_count: mount === "/Volumes/64gb-red" ? 4890 : 84210,
+            total_bytes: mount === "/Volumes/CAMERA_SD" ? 14.9 * 1024 * 1024 * 1024 : 370 * 1024 * 1024 * 1024,
+            file_count: mount === "/Volumes/CAMERA_SD" ? 4890 : 84210,
           };
         }
 
         case "get_cached_scan": {
           const mount = args.mountPoint;
           const now = Math.floor(Date.now() / 1000);
-          const isSd = mount === "/Volumes/64gb-red";
+          const isSd = mount === "/Volumes/CAMERA_SD";
           const root: FileNode = {
             name: mount === "/" ? "Macintosh HD" : (mount?.split("/").pop() || "Drive"),
             path: mount || "/",
@@ -561,7 +561,7 @@ if (typeof window !== "undefined" && !(window as any).__TAURI_INTERNALS__) {
           await new Promise(resolve => setTimeout(resolve, 800));
           const mount = args.mountPoint;
           const now = Math.floor(Date.now() / 1000);
-          const isSd = mount === "/Volumes/64gb-red";
+          const isSd = mount === "/Volumes/CAMERA_SD";
           const root: FileNode = {
             name: mount === "/" ? "Macintosh HD" : (mount?.split("/").pop() || "Drive"),
             path: mount || "/",
@@ -806,11 +806,11 @@ if (typeof window !== "undefined" && !(window as any).__TAURI_INTERNALS__) {
             failed_removals: 0,
             bytes_freed: 58_400_000,
             cleaned_paths: [
-              `${args.mountPoint || "/Volumes/64gb-red"}/._DCIM`,
-              `${args.mountPoint || "/Volumes/64gb-red"}/.DS_Store`,
-              `${args.mountPoint || "/Volumes/64gb-red"}/DCIM/100MSDCF/._DSC04891.ARW`,
-              `${args.mountPoint || "/Volumes/64gb-red"}/DCIM/100MSDCF/._DSC04892.ARW`,
-              `${args.mountPoint || "/Volumes/64gb-red"}/.Spotlight-V100/Store.db`,
+              `${args.mountPoint || "/Volumes/CAMERA_SD"}/._DCIM`,
+              `${args.mountPoint || "/Volumes/CAMERA_SD"}/.DS_Store`,
+              `${args.mountPoint || "/Volumes/CAMERA_SD"}/DCIM/100MSDCF/._DSC04891.ARW`,
+              `${args.mountPoint || "/Volumes/CAMERA_SD"}/DCIM/100MSDCF/._DSC04892.ARW`,
+              `${args.mountPoint || "/Volumes/CAMERA_SD"}/.Spotlight-V100/Store.db`,
             ]
           };
           return result;

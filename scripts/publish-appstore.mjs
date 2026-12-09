@@ -2,7 +2,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseEnv } from 'node:util';
 import { createHash, sign } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 
@@ -22,8 +21,7 @@ async function main() {
     mode === '--upload-screenshots' ? !!file : !file && ['--check','--doctor','--sync-metadata'].includes(mode)),
     'Usage: --doctor | --upload-screenshots <dir> | --check | --sync-metadata | --upload-mac <pkg> | --upload-ios <ipa>');
   const home = os.homedir();
-  const fallback = path.join(home, '.claude', '.env');
-  const env = {...(fs.existsSync(fallback) ? parseEnv(fs.readFileSync(fallback, 'utf8')) : {}), ...process.env};
+  const env = process.env;
   const doctor = mode === '--doctor';
   const screenshots = mode === '--upload-screenshots';
   function report(ok, label) {

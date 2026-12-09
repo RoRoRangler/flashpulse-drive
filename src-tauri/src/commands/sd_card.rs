@@ -44,7 +44,7 @@ pub struct SdCardCid {
     pub erase_block_size_kb: u32,
     /// BSD device node (e.g. "disk4")
     pub bsd_name: String,
-    /// Mount point if mounted (e.g. "/Volumes/64gb-red")
+    /// Mount point if mounted (e.g. "/Volumes/SD_CARD")
     pub mount_point: String,
 
     // ── Bunnie Huang Silicon & Microcontroller Intelligence ──
