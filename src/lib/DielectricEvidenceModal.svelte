@@ -1,5 +1,6 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-shell";
+  import { accelerationFactor, retentionEstimate, oxideLife, chargePositions, papers } from "./dielectric-evidence/helpers";
   import type { DriveHealth, SdCardCid } from "./types";
 
   let {
@@ -76,26 +77,11 @@
   // Simulator computed values
   // Arrhenius acceleration factor: AF = exp( (Ea / kB) * (1/T_ref - 1/T_use) )
   // Ea = 1.1 eV, kB = 8.617e-5 eV/K. T_ref = 298.15 K (25°C)
-  const arrheniusFactor = $derived.by(() => {
-    const tRefK = 273.15 + 25.0;
-    const tUseK = 273.15 + simTemp;
-    const ea = 1.1; // eV (standard tunnel oxide trap activation energy)
-    const kb = 8.617333262145e-5; // eV/K
-    const factor = Math.exp((ea / kb) * ((1.0 / tRefK) - (1.0 / tUseK)));
-    return Math.max(0.1, factor);
-  });
+  const arrheniusFactor = $derived(accelerationFactor(simTemp));
 
-  const simRetentionYears = $derived.by(() => {
-    const baseYears = Math.max(0.2, 5.0 - (simAgeYears * 0.35) - (simCycles * 0.001));
-    return Math.max(0.1, baseYears / arrheniusFactor);
-  });
+  const simRetentionYears = $derived(retentionEstimate(simAgeYears, simCycles, arrheniusFactor));
 
-  const simOxideLife = $derived.by(() => {
-    const ageDegradation = simAgeYears * 3.5;
-    const cycleDegradation = (simCycles / 3000.0) * 35.0;
-    const remaining = 100.0 - ageDegradation - cycleDegradation;
-    return Math.round(Math.max(10, Math.min(99, remaining)));
-  });
+  const simOxideLife = $derived(oxideLife(simAgeYears, simCycles));
 
   const simFatigue = $derived(100 - simOxideLife);
 
@@ -136,7 +122,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="dielectric-modal-backdrop" onclick={(e) => { if (e.target === e.currentTarget) isOpen = false; }}>
-    <div class="dielectric-modal-card" onclick={(e) => e.stopPropagation()}>
+    <div role="dialog" aria-modal="true" aria-labelledby="dielectric-evidence-title" tabindex="-1" class="dielectric-modal-card" onclick={(e) => e.stopPropagation()}>
 
       <!-- Header -->
       <div class="modal-header">
@@ -144,7 +130,7 @@
           <div class="header-badge-icon">🔬</div>
           <div>
             <div class="header-pretitle">PHYSICAL EVIDENCE & SOLID-STATE PHYSICS DISCLOSURE</div>
-            <h2 class="header-title">Dielectric Fatigue & Quantum Tunneling Inspector</h2>
+            <h2 id="dielectric-evidence-title" class="header-title">Dielectric Fatigue & Quantum Tunneling Inspector</h2>
             <div class="header-tags">
               <span class="badge-source hardware">🟢 Fused Hardware CID Register</span>
               <span class="badge-source physics">⚛️ Fowler-Nordheim & Arrhenius Physics Model</span>
@@ -152,7 +138,7 @@
             </div>
           </div>
         </div>
-        <button class="modal-close-btn" onclick={() => isOpen = false} title="Close Inspector (Esc)">✕</button>
+        <button class="modal-close-btn" onclick={() => isOpen = false} aria-label="Close Inspector" title="Close Inspector (Esc)">✕</button>
       </div>
 
       <!-- Navigation Tabs -->
@@ -160,6 +146,7 @@
         <button
           class="tab-btn"
           class:active={activeTab === "evidence"}
+          aria-pressed={activeTab === "evidence"}
           onclick={() => selectTab("evidence")}
         >
           <span class="tab-icon">💾</span> Physical Evidence
@@ -167,6 +154,7 @@
         <button
           class="tab-btn"
           class:active={activeTab === "physics"}
+          aria-pressed={activeTab === "physics"}
           onclick={() => selectTab("physics")}
         >
           <span class="tab-icon">⚛️</span> Physics Formulas
@@ -174,6 +162,7 @@
         <button
           class="tab-btn"
           class:active={activeTab === "playground"}
+          aria-pressed={activeTab === "playground"}
           onclick={() => selectTab("playground")}
         >
           <span class="tab-icon">🎛️</span> Interactive Simulator
@@ -181,6 +170,7 @@
         <button
           class="tab-btn"
           class:active={activeTab === "research"}
+          aria-pressed={activeTab === "research"}
           onclick={() => selectTab("research")}
         >
           <span class="tab-icon">📑</span> Academic Literature
@@ -285,7 +275,7 @@
                   <text x="38" y="108" fill="#818cf8" font-size="8">Polysilicon Charge Island</text>
 
                   <!-- Stored Electrons: strictly inside physics zone x=250..630 with ZERO label overlap -->
-                  {#each [255, 285, 315, 345, 375, 405, 435, 465, 495, 525, 555, 585, 615] as cx}
+                  {#each chargePositions as cx}
                     <circle {cx} cy="98" r="6.5" fill="#38bdf8" />
                     <text x={cx} y="101" fill="#0f172a" font-size="7.5" font-weight="900" text-anchor="middle">e⁻</text>
                   {/each}
@@ -530,7 +520,7 @@
                     <span class="control-label">Storage Temperature</span>
                     <span class="control-val font-mono">{simTemp}°C ({((simTemp * 9/5) + 32).toFixed(0)}°F)</span>
                   </div>
-                  <input type="range" min="15" max="65" step="1" bind:value={simTemp} class="slider-range" />
+                  <input type="range" min="15" max="65" step="1" aria-label="Temperature in degrees Celsius" bind:value={simTemp} class="slider-range" />
                   <div class="control-hint">
                     Arrhenius Leakage Multiplier: <strong>{arrheniusFactor.toFixed(2)}×</strong> {arrheniusFactor > 2 ? '⚠️ High Thermal Decay' : '✅ Safe'}
                   </div>
@@ -541,7 +531,7 @@
                     <span class="control-label">Card Factory Age</span>
                     <span class="control-val font-mono">{simAgeYears.toFixed(1)} Years</span>
                   </div>
-                  <input type="range" min="0" max="15" step="0.5" bind:value={simAgeYears} class="slider-range" />
+                  <input type="range" min="0" max="15" step="0.5" aria-label="Factory age in years" bind:value={simAgeYears} class="slider-range" />
                   <div class="control-hint">
                     Fused MDT Simulation (0 to 15 years elapsed calendar age)
                   </div>
@@ -552,7 +542,7 @@
                     <span class="control-label">Estimated P/E Cycles</span>
                     <span class="control-val font-mono">{simCycles} / 3000 Cycles</span>
                   </div>
-                  <input type="range" min="0" max="3000" step="50" bind:value={simCycles} class="slider-range" />
+                  <input type="range" min="0" max="3000" step="50" aria-label="Program and erase cycles" bind:value={simCycles} class="slider-range" />
                   <div class="control-hint">
                     Fowler-Nordheim high-voltage tunneling wear stress
                   </div>
@@ -607,50 +597,21 @@
               </p>
 
               <div class="papers-list">
-                <div class="paper-card">
-                  <div class="paper-meta">
-                    <span class="paper-venue">USENIX FAST '12</span>
-                    <span class="paper-year">2012</span>
-                    <span class="paper-badge">Milestone Citation</span>
+                {#each papers as paper}
+                  <div class="paper-card">
+                    <div class="paper-meta">
+                      <span class="paper-venue">{paper.venue}</span>
+                      <span class="paper-year">{paper.year}</span>
+                      <span class="paper-badge">{paper.badge}</span>
+                    </div>
+                    <h4 class="paper-title">{paper.title}</h4>
+                    <div class="paper-authors">{paper.source}</div>
+                    <p class="paper-summary">{paper.summary}</p>
+                    {#if paper.url}
+                      <button class="paper-link-btn" onclick={() => paper.url && openExternal(paper.url)}>{paper.label}</button>
+                    {/if}
                   </div>
-                  <h4 class="paper-title">Flash Correct-and-Refresh: Retention-Aware Error Management for NAND Flash Memory</h4>
-                  <div class="paper-authors">Yu Cai, Gulay Yalcin, Onur Mutlu, Erich F. Haratsch, Adrian Cristal, Osman S. Unsal, Ken Mai (Carnegie Mellon & LSI)</div>
-                  <p class="paper-summary">
-                    Showed that as flash memory cells wear down from Program/Erase cycling, trapped electrons in the dielectric oxide cause the Incremental Step Pulse Programming (ISPP) loop to require up to 3× more retry pulses, causing tail write latency ($p99$) to explode long before unrecoverable I/O errors occur.
-                  </p>
-                  <button class="paper-link-btn" onclick={() => openExternal("https://www.usenix.org/conference/fast12/technical-sessions/presentation/cai")}>
-                    Read Paper at USENIX ↗
-                  </button>
-                </div>
-
-                <div class="paper-card">
-                  <div class="paper-meta">
-                    <span class="paper-venue">30th Chaos Communication Congress (30C3)</span>
-                    <span class="paper-year">2013</span>
-                    <span class="paper-badge">Silicon Architecture</span>
-                  </div>
-                  <h4 class="paper-title">On Hacking MicroSD Cards: The Secret Microcontroller Inside</h4>
-                  <div class="paper-authors">Andrew "Bunnie" Huang & Sean Cross</div>
-                  <p class="paper-summary">
-                    Proved that all consumer SD cards contain an autonomous 32-bit ARM or 8-bit 8051 microcontroller running Flash Translation Layer (FTL) firmware that actively manages bad block tables and wear leveling invisibly from the operating system.
-                  </p>
-                  <button class="paper-link-btn" onclick={() => openExternal("https://www.bunniestudios.com/blog/?p=3554")}>
-                    Read Bunnie Studios Post ↗
-                  </button>
-                </div>
-
-                <div class="paper-card">
-                  <div class="paper-meta">
-                    <span class="paper-venue">IEEE Transactions on Electron Devices</span>
-                    <span class="paper-year">1998 / 2017</span>
-                    <span class="paper-badge">Dielectric Physics</span>
-                  </div>
-                  <h4 class="paper-title">Percolation Model for the Breakdown of Thin Silicon Dioxide Dielectric Films</h4>
-                  <div class="paper-authors">R. Degraeve, G. Groeseneken, R. Bellens, M. Depas, H.E. Maes (IMEC)</div>
-                  <p class="paper-summary">
-                    Established the quantum percolation model proving that neutral trap states generated randomly across the ~8nm $SiO_2$ tunnel barrier eventually align into conductive leakage paths, explaining Stress-Induced Leakage Current (SILC).
-                  </p>
-                </div>
+                {/each}
               </div>
             </div>
           </div>
@@ -671,694 +632,6 @@
   </div>
 {/if}
 
-<style>
-  .dielectric-modal-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 100000;
-    background: rgba(8, 11, 20, 0.82);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 24px;
-    animation: fadeIn 0.18s ease-out;
-  }
-
-  @keyframes fadeIn {
-    from { opacity: 0; transform: scale(0.98); }
-    to { opacity: 1; transform: scale(1); }
-  }
-
-  .dielectric-modal-card {
-    background: #0f172a;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 16px;
-    width: 100%;
-    max-width: 940px;
-    height: 84vh;
-    min-height: 580px;
-    max-height: 800px;
-    display: flex;
-    flex-direction: column;
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75), 0 0 32px rgba(99, 102, 241, 0.15);
-    overflow: hidden;
-  }
-
-  /* Header */
-  .modal-header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    padding: 20px 24px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(15, 23, 42, 0.95);
-    flex-shrink: 0;
-  }
-
-  .header-left {
-    display: flex;
-    gap: 16px;
-    align-items: flex-start;
-  }
-
-  .header-badge-icon {
-    font-size: 28px;
-    line-height: 1;
-    background: rgba(99, 102, 241, 0.15);
-    border: 1px solid rgba(99, 102, 241, 0.3);
-    padding: 8px;
-    border-radius: 10px;
-  }
-
-  .header-pretitle {
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    color: #6366f1;
-    margin-bottom: 2px;
-  }
-
-  .header-title {
-    font-size: 20px;
-    font-weight: 700;
-    color: #f8fafc;
-    margin: 0 0 6px 0;
-  }
-
-  .header-tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .badge-source {
-    font-size: 11px;
-    padding: 2px 8px;
-    border-radius: 4px;
-    font-weight: 600;
-  }
-
-  .badge-source.hardware {
-    background: rgba(34, 197, 94, 0.15);
-    color: #4ade80;
-    border: 1px solid rgba(34, 197, 94, 0.3);
-  }
-
-  .badge-source.physics {
-    background: rgba(56, 189, 248, 0.15);
-    color: #38bdf8;
-    border: 1px solid rgba(56, 189, 248, 0.3);
-  }
-
-  .badge-source.fast {
-    background: rgba(168, 85, 247, 0.15);
-    color: #c084fc;
-    border: 1px solid rgba(168, 85, 247, 0.3);
-  }
-
-  .modal-close-btn {
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    color: #94a3b8;
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
-    font-size: 16px;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: all 0.15s ease;
-  }
-
-  .modal-close-btn:hover {
-    background: rgba(255, 255, 255, 0.15);
-    color: #ffffff;
-  }
-
-  /* Navigation Tabs */
-  .nav-tabs {
-    display: flex;
-    align-items: center;
-    padding: 0 20px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(15, 23, 42, 0.6);
-    gap: 6px;
-    overflow-x: hidden;
-    flex-shrink: 0;
-  }
-
-  .tab-btn {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    background: transparent;
-    border: none;
-    border-bottom: 2px solid transparent;
-    padding: 12px 14px;
-    color: #94a3b8;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.15s ease;
-    white-space: nowrap;
-  }
-
-  .tab-btn:hover {
-    color: #e2e8f0;
-  }
-
-  .tab-btn.active {
-    color: #38bdf8;
-    border-bottom-color: #38bdf8;
-  }
-
-  /* Body Content */
-  .modal-body {
-    padding: 24px;
-    overflow-y: auto;
-    overflow-x: hidden;
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-    scrollbar-gutter: stable;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.18) rgba(15, 23, 42, 0.5);
-  }
-
-  .modal-body::-webkit-scrollbar {
-    width: 8px;
-  }
-
-  .modal-body::-webkit-scrollbar-track {
-    background: rgba(15, 23, 42, 0.5);
-    border-radius: 4px;
-  }
-
-  .modal-body::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.18);
-    border-radius: 4px;
-  }
-
-  .modal-body::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.28);
-  }
-
-  .tab-pane {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-  }
-
-  .clarity-banner {
-    display: flex;
-    gap: 14px;
-    padding: 14px 18px;
-    background: rgba(56, 189, 248, 0.08);
-    border: 1px solid rgba(56, 189, 248, 0.25);
-    border-radius: 10px;
-  }
-
-  .banner-icon {
-    font-size: 22px;
-    line-height: 1.2;
-  }
-
-  .banner-content strong {
-    color: #38bdf8;
-    display: block;
-    margin-bottom: 4px;
-    font-size: 13px;
-  }
-
-  .banner-content p {
-    color: #cbd5e1;
-    font-size: 12px;
-    line-height: 1.5;
-    margin: 0;
-  }
-
-  /* Summary Metrics Grid */
-  .summary-metrics-grid {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 12px;
-  }
-
-  @media (max-width: 768px) {
-    .summary-metrics-grid {
-      grid-template-columns: repeat(2, 1fr);
-    }
-  }
-
-  .metric-box {
-    background: rgba(30, 41, 59, 0.5);
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: 10px;
-    padding: 14px;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .box-label {
-    font-size: 10px;
-    font-weight: 700;
-    color: #94a3b8;
-    letter-spacing: 0.05em;
-  }
-
-  .box-value {
-    font-size: 24px;
-    font-weight: 800;
-    margin: 4px 0 2px 0;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .highlight-cyan { color: #38bdf8; }
-  .highlight-amber { color: #f59e0b; }
-  .highlight-green { color: #22c55e; }
-  .highlight-purple { color: #a855f7; }
-  .highlight-red { color: #ef4444; }
-
-  .box-sub {
-    font-size: 11px;
-    color: #cbd5e1;
-  }
-
-  .box-status {
-    font-size: 10px;
-    font-weight: 600;
-    margin-top: 6px;
-    padding-top: 6px;
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
-  }
-
-  .box-status.good { color: #4ade80; }
-  .box-status.safe { color: #38bdf8; }
-
-  /* Section Card */
-  .section-card {
-    background: rgba(30, 41, 59, 0.4);
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: 12px;
-    padding: 18px 20px;
-  }
-
-  .section-header {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 6px;
-  }
-
-  .section-badge {
-    font-size: 10px;
-    font-weight: 700;
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: rgba(255, 255, 255, 0.08);
-    color: #cbd5e1;
-  }
-
-  .section-header h3 {
-    font-size: 15px;
-    font-weight: 700;
-    color: #f1f5f9;
-    margin: 0;
-  }
-
-  .section-desc {
-    font-size: 12px;
-    color: #94a3b8;
-    margin-bottom: 14px;
-    line-height: 1.5;
-  }
-
-  /* CID Registers Table */
-  .cid-registers-table {
-    display: flex;
-    flex-direction: column;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 8px;
-    overflow: hidden;
-  }
-
-  .cid-row {
-    display: grid;
-    grid-template-columns: 160px 180px 1fr;
-    padding: 10px 14px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-    background: rgba(15, 23, 42, 0.4);
-    align-items: center;
-    font-size: 12px;
-  }
-
-  .cid-row:last-child {
-    border-bottom: none;
-  }
-
-  .cid-col-key {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .reg-name {
-    font-weight: 700;
-    color: #f8fafc;
-  }
-
-  .reg-desc {
-    font-size: 10px;
-    color: #64748b;
-  }
-
-  .cid-col-val {
-    color: #38bdf8;
-    font-weight: 600;
-  }
-
-  .font-mono {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  }
-
-  .cid-col-meaning {
-    color: #94a3b8;
-    line-height: 1.4;
-  }
-
-  /* SVG Diagram */
-  .diagram-container {
-    background: #020617;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 8px;
-    padding: 12px;
-    margin: 12px 0 8px 0;
-    overflow-x: hidden;
-  }
-
-  .tunnel-oxide-svg {
-    width: 100%;
-    max-width: 100%;
-    height: auto;
-    display: block;
-  }
-
-  .diagram-caption {
-    font-size: 11px;
-    color: #94a3b8;
-    line-height: 1.4;
-    padding: 4px 6px;
-  }
-
-  /* Physics Steps */
-  .formula-steps-list {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-
-  .formula-step {
-    display: flex;
-    gap: 14px;
-    align-items: flex-start;
-  }
-
-  .step-num {
-    background: rgba(99, 102, 241, 0.2);
-    border: 1px solid rgba(99, 102, 241, 0.4);
-    color: #a5b4fc;
-    font-weight: 800;
-    font-size: 13px;
-    width: 26px;
-    height: 26px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    margin-top: 2px;
-  }
-
-  .step-body {
-    flex: 1;
-  }
-
-  .step-body h4 {
-    font-size: 13px;
-    font-weight: 700;
-    color: #f1f5f9;
-    margin: 0 0 4px 0;
-  }
-
-  .step-body p {
-    font-size: 12px;
-    color: #94a3b8;
-    line-height: 1.5;
-    margin: 0 0 6px 0;
-  }
-
-  .math-box {
-    background: #090d16;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-left: 3px solid #38bdf8;
-    border-radius: 6px;
-    padding: 8px 14px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 13px;
-    color: #e2e8f0;
-    margin: 6px 0;
-  }
-
-  .math-note {
-    font-size: 11px !important;
-    color: #64748b !important;
-    font-style: italic;
-  }
-
-  /* Simulator Controls */
-  .sim-controls-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 16px;
-    margin-bottom: 20px;
-  }
-
-  @media (max-width: 768px) {
-    .sim-controls-grid {
-      grid-template-columns: 1fr;
-    }
-  }
-
-  .sim-control-group {
-    background: rgba(15, 23, 42, 0.6);
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: 8px;
-    padding: 12px 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .control-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-
-  .control-label {
-    font-size: 12px;
-    font-weight: 600;
-    color: #f1f5f9;
-  }
-
-  .control-val {
-    font-size: 12px;
-    font-weight: 700;
-    color: #38bdf8;
-  }
-
-  .slider-range {
-    width: 100%;
-    accent-color: #38bdf8;
-    cursor: pointer;
-  }
-
-  .control-hint {
-    font-size: 10px;
-    color: #94a3b8;
-  }
-
-  /* Simulator Results */
-  .sim-results-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 14px;
-  }
-
-  @media (max-width: 768px) {
-    .sim-results-grid {
-      grid-template-columns: 1fr;
-    }
-  }
-
-  .sim-result-card {
-    background: #0b1120;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 10px;
-    padding: 14px;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .res-label {
-    font-size: 10px;
-    font-weight: 700;
-    color: #94a3b8;
-    letter-spacing: 0.05em;
-  }
-
-  .res-value {
-    font-size: 26px;
-    font-weight: 800;
-    margin: 4px 0 2px 0;
-  }
-
-  .res-sub {
-    font-size: 11px;
-    color: #94a3b8;
-    margin-bottom: 8px;
-  }
-
-  .res-bar-track {
-    width: 100%;
-    height: 6px;
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: 3px;
-    overflow: hidden;
-  }
-
-  .res-bar-fill {
-    height: 100%;
-    border-radius: 3px;
-    transition: width 0.2s ease-out;
-  }
-
-  .res-bar-fill.cyan { background: #38bdf8; }
-  .res-bar-fill.amber { background: #f59e0b; }
-  .res-bar-fill.green { background: #22c55e; }
-
-  /* Research Papers */
-  .papers-list {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-
-  .paper-card {
-    background: rgba(15, 23, 42, 0.5);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 10px;
-    padding: 16px;
-  }
-
-  .paper-meta {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 6px;
-  }
-
-  .paper-venue {
-    font-size: 11px;
-    font-weight: 700;
-    color: #6366f1;
-  }
-
-  .paper-year {
-    font-size: 11px;
-    color: #64748b;
-  }
-
-  .paper-badge {
-    font-size: 10px;
-    background: rgba(99, 102, 241, 0.15);
-    color: #a5b4fc;
-    padding: 1px 6px;
-    border-radius: 3px;
-  }
-
-  .paper-title {
-    font-size: 14px;
-    font-weight: 700;
-    color: #f8fafc;
-    margin: 0 0 4px 0;
-  }
-
-  .paper-authors {
-    font-size: 11px;
-    color: #94a3b8;
-    margin-bottom: 8px;
-  }
-
-  .paper-summary {
-    font-size: 12px;
-    color: #cbd5e1;
-    line-height: 1.5;
-    margin: 0 0 10px 0;
-  }
-
-  .paper-link-btn {
-    background: rgba(99, 102, 241, 0.15);
-    border: 1px solid rgba(99, 102, 241, 0.3);
-    color: #a5b4fc;
-    font-size: 11px;
-    font-weight: 600;
-    padding: 4px 10px;
-    border-radius: 6px;
-    cursor: pointer;
-    transition: all 0.15s ease;
-  }
-
-  .paper-link-btn:hover {
-    background: rgba(99, 102, 241, 0.3);
-    color: #ffffff;
-  }
-
-  /* Footer */
-  .modal-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 16px 24px;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(15, 23, 42, 0.95);
-  }
-
-  .footer-note {
-    font-size: 11px;
-    color: #64748b;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .modal-done-btn {
-    background: #6366f1;
-    border: none;
-    color: #ffffff;
-    font-size: 13px;
-    font-weight: 600;
-    padding: 8px 18px;
-    border-radius: 8px;
-    cursor: pointer;
-    transition: background 0.15s ease;
-  }
-
-  .modal-done-btn:hover {
-    background: #4f46e5;
-  }
+<style lang="postcss">
+  @import "./dielectric-evidence/dielectricEvidence.css";
 </style>

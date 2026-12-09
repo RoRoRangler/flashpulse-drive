@@ -6,8 +6,8 @@
     LatencyJitterResult,
     FtlPumpingResult,
     ReadDisturbResult,
-    FlashSixTellsSummary,
   } from "./types";
+  import { diagnosticTells, formatRetention } from "./flash-diagnostics/helpers";
   import ExplainTooltip from "./ExplainTooltip.svelte";
   import FlashInfographic from "./FlashInfographic.svelte";
   import DielectricEvidenceModal from "./DielectricEvidenceModal.svelte";
@@ -35,6 +35,8 @@
   let errorMessage = $state<string | null>(null);
 
   let activeTellTab = $state<number>(1);
+
+  const activeTell = $derived(diagnosticTells[activeTellTab - 1]);
 
   // Run Latency Jitter Probe
   async function runJitterProbe() {
@@ -138,9 +140,9 @@
   </div>
 
   {#if errorMessage}
-    <div class="error-banner">
+    <div class="error-banner" role="alert">
       <span>⚠️ {errorMessage}</span>
-      <button onclick={() => (errorMessage = null)} class="err-close">✕</button>
+      <button onclick={() => (errorMessage = null)} class="err-close" aria-label="Dismiss error">✕</button>
     </div>
   {/if}
 
@@ -178,7 +180,7 @@
 
         <div class="silicon-cell">
           <span class="cell-k">Wear-Leveling Tier</span>
-          <span class="cell-v" style="color: {sdMeta.wear_leveling_grade?.includes('High') ? '#22c55e' : '#f59e0b'}">
+          <span class="cell-v" style="color: {sdMeta.wear_leveling_grade?.includes('High') ? 'var(--fp-green-text)' : 'var(--fp-yellow-text)'}">
             {sdMeta.wear_leveling_grade ?? "Dynamic Wear-Leveling"}
           </span>
           <span class="cell-note">Distributes writes across raw dies</span>
@@ -192,19 +194,19 @@
 
         <div class="silicon-cell">
           <span class="cell-k">Est. Data Retention Span</span>
-          <span class="cell-v highlight-retention">{sdMeta.estimated_retention_years ? `~${sdMeta.estimated_retention_years.toFixed(1)} Years` : "5–10 Years"}</span>
+          <span class="cell-v highlight-retention">{formatRetention(sdMeta?.estimated_retention_years)}</span>
           <span class="cell-note">Before electron charge leakage</span>
         </div>
 
         <div class="silicon-cell">
           <span class="cell-k">Dielectric Oxide Health</span>
-          <span class="cell-v" style="color: #38bdf8">
+          <span class="cell-v" style="color: var(--fp-cyan-text)">
             {sdMeta.dielectric_fatigue_score ?? 72}% Life
           </span>
           <span class="cell-note">{100 - (sdMeta.dielectric_fatigue_score ?? 72)}% fatigue wear</span>
           <button
             type="button"
-            class="diag-evidence-btn"
+            class="diag-evidence-btn" aria-haspopup="dialog"
             onclick={() => isEvidenceModalOpen = true}
             title="Inspect raw CID hardware registers & physics derivation"
           >
@@ -226,26 +228,30 @@
     <div class="section-title-row">
       <div class="section-title">The 6 Empirical Flash Health Tells</div>
       <div class="tells-nav-pills">
-        <button class="tell-pill" class:active={activeTellTab === 1} onclick={() => activeTellTab = 1}>Tell #1: Latency Jitter</button>
-        <button class="tell-pill" class:active={activeTellTab === 2} onclick={() => activeTellTab = 2}>Tell #2: FTL Pumping</button>
-        <button class="tell-pill" class:active={activeTellTab === 3} onclick={() => activeTellTab = 3}>Tell #3: Factory Age & Retention</button>
-        <button class="tell-pill" class:active={activeTellTab === 4} onclick={() => activeTellTab = 4}>Tell #4: Read Disturb</button>
-        <button class="tell-pill" class:active={activeTellTab === 5} onclick={() => activeTellTab = 5}>Tell #5: Controller Remapping</button>
-        <button class="tell-pill" class:active={activeTellTab === 6} onclick={() => activeTellTab = 6}>Tell #6: Thermal & Charge Pumps</button>
+        {#each diagnosticTells as tell (tell.id)}
+          <button class="tell-pill" class:active={activeTellTab === tell.id}
+            aria-expanded={activeTellTab === tell.id} onclick={() => activeTellTab = tell.id}>
+            Tell #{tell.id}: {tell.label}
+          </button>
+        {/each}
       </div>
     </div>
 
     <!-- Active Tell Detail View -->
     <div class="tell-card">
+      <div class="tell-header">
+        <div class="tell-badge">{activeTell.badge}</div>
+        <h3>{activeTell.title}</h3>
+        <p class="tell-desc">
+          {#if activeTell.id === 3}
+            Flash cells are not permanent. Unpowered cards lose electrons over time through <strong>Stress-Induced Leakage Current (SILC)</strong>. While modern 3D TLC flash retains data for 5–10 years when fresh, aged cells with high Program/Erase cycles can lose retention in under 12 months if left in a drawer.
+          {:else}
+            {activeTell.description}
+          {/if}
+        </p>
+      </div>
       {#if activeTellTab === 1}
         <!-- Tell #1: Write Latency Jitter -->
-        <div class="tell-header">
-          <div class="tell-badge">Tell #1 (USENIX FAST '12)</div>
-          <h3>Tail Write Latency Jitter ($p95 / $p99 Tail Spike)</h3>
-          <p class="tell-desc">
-            As flash cells wear down from repeated Program/Erase cycles, electrons get stuck in dielectric lattice traps. The internal charge pump must issue repetitive Incremental Step Pulse Programming (ISPP) voltage retry pulses, causing tail write latency ($p99$) to explode long before the drive reports errors.
-          </p>
-        </div>
 
         <div class="probe-controls">
           <button class="probe-btn" onclick={runJitterProbe} disabled={isRunningJitter}>
@@ -261,7 +267,7 @@
         {#if jitterResult}
           <div class="result-box">
             <div class="result-header">
-              <span class="result-rating" style="color: {jitterResult.jitter_ratio < 4 ? '#22c55e' : jitterResult.jitter_ratio < 8 ? '#f59e0b' : '#ef4444'}">
+              <span class="result-rating" style="color: {jitterResult.jitter_ratio < 4 ? 'var(--fp-green-text)' : jitterResult.jitter_ratio < 8 ? 'var(--fp-yellow-text)' : 'var(--fp-red-text)'}">
                 ● {jitterResult.rating}
               </span>
               <span class="result-ratio">Jitter Ratio (p99 / p50): <strong>{jitterResult.jitter_ratio.toFixed(2)}x</strong></span>
@@ -278,7 +284,7 @@
               </div>
               <div class="metric-cell">
                 <span class="m-k">p99 Tail Latency</span>
-                <span class="m-v" style="color: {jitterResult.p99_ms > 10 ? '#ef4444' : '#38bdf8'}">{jitterResult.p99_ms.toFixed(2)} ms</span>
+                <span class="m-v" style="color: {jitterResult.p99_ms > 10 ? 'var(--fp-red-text)' : 'var(--fp-cyan-text)'}">{jitterResult.p99_ms.toFixed(2)} ms</span>
               </div>
               <div class="metric-cell">
                 <span class="m-k">Standard Deviation</span>
@@ -299,13 +305,6 @@
 
       {:else if activeTellTab === 2}
         <!-- Tell #2: FTL Pumping Wear-Level Torture Test -->
-        <div class="tell-header">
-          <div class="tell-badge">Tell #2 (Bunnie Huang 30C3)</div>
-          <h3>FTL Pumping Wear-Level Torture Test</h3>
-          <p class="tell-desc">
-            Tests how the memory controller reacts when the same 2 MB address range is rewritten 25 times in place. High-grade controllers (Samsung, SanDisk, Phison) maintain steady write speed by scattering writes to cold blocks across the entire flash array. Cheap counterfeit cards thrash the same physical erase block, triggering catastrophic thermal throttling and speed collapse.
-          </p>
-        </div>
 
         <div class="probe-controls">
           <button class="probe-btn" onclick={runPumpingTest} disabled={isRunningPumping}>
@@ -321,7 +320,7 @@
         {#if pumpingResult}
           <div class="result-box">
             <div class="result-header">
-              <span class="result-rating" style="color: {pumpingResult.speed_retention_pct > 80 ? '#22c55e' : pumpingResult.speed_retention_pct > 50 ? '#f59e0b' : '#ef4444'}">
+              <span class="result-rating" style="color: {pumpingResult.speed_retention_pct > 80 ? 'var(--fp-green-text)' : pumpingResult.speed_retention_pct > 50 ? 'var(--fp-yellow-text)' : 'var(--fp-red-text)'}">
                 ● {pumpingResult.wear_leveling_tier}
               </span>
               <span class="result-ratio">Speed Retention: <strong>{pumpingResult.speed_retention_pct.toFixed(1)}%</strong></span>
@@ -354,7 +353,7 @@
                   <div class="bar-col" title="Cycle {idx+1}: {speed.toFixed(1)} MB/s">
                     <div
                       class="bar-fill"
-                      style="height: {Math.min(100, Math.max(15, (speed / (pumpingResult.initial_speed_mb_s || 1)) * 100))}%; background: {speed / pumpingResult.initial_speed_mb_s > 0.8 ? '#22c55e' : '#f59e0b'};"
+                      style="height: {Math.min(100, Math.max(15, (speed / (pumpingResult.initial_speed_mb_s || 1)) * 100))}%; background: {speed / pumpingResult.initial_speed_mb_s > 0.8 ? 'var(--fp-green-text)' : 'var(--fp-yellow-text)'};"
                     ></div>
                     <span class="bar-lbl">{idx + 1}</span>
                   </div>
@@ -375,13 +374,6 @@
 
       {:else if activeTellTab === 3}
         <!-- Tell #3: Factory Calendar Age vs Retention -->
-        <div class="tell-header">
-          <div class="tell-badge">Tell #3 (JEDEC JESD218A)</div>
-          <h3>Factory Calendar Age & Unpowered Retention Lifespan</h3>
-          <p class="tell-desc">
-            Flash cells are not permanent. Unpowered cards lose electrons over time through <strong>Stress-Induced Leakage Current (SILC)</strong>. While modern 3D TLC flash retains data for 5–10 years when fresh, aged cells with high Program/Erase cycles can lose retention in under 12 months if left in a drawer.
-          </p>
-        </div>
 
         <div class="retention-explainer-card">
           <div class="retention-grid">
@@ -397,7 +389,7 @@
             </div>
             <div class="retention-box">
               <span class="ret-k">Projected Safe Retention</span>
-              <span class="ret-v highlight-retention">{sdMeta?.estimated_retention_years ? `~${sdMeta.estimated_retention_years.toFixed(1)} Years` : "5–10 Years"}</span>
+              <span class="ret-v highlight-retention">{formatRetention(sdMeta?.estimated_retention_years)}</span>
               <span class="ret-sub">Before unpowered electron decay</span>
             </div>
           </div>
@@ -414,13 +406,6 @@
 
       {:else if activeTellTab === 4}
         <!-- Tell #4: Read Disturb -->
-        <div class="tell-header">
-          <div class="tell-badge">Tell #4 (CMU SAFARI Tech Report)</div>
-          <h3>Read Disturb & Pass-Through Soft ECC Latency Probe</h3>
-          <p class="tell-desc">
-            Reading data from a NAND flash card requires applying pass-through voltage (+6V) to all adjacent unread wordlines. If a card is read thousands of times without writes, neighbor cells accumulate weak parasitic charge, causing subtle threshold shifts that trigger soft ECC correction and slow down read throughput.
-          </p>
-        </div>
 
         <div class="probe-controls">
           <button class="probe-btn" onclick={runReadDisturbProbe} disabled={isRunningReadDisturb}>
@@ -436,7 +421,7 @@
         {#if readDisturbResult}
           <div class="result-box">
             <div class="result-header">
-              <span class="result-rating" style="color: {!readDisturbResult.soft_ecc_stress_detected ? '#22c55e' : '#ef4444'}">
+              <span class="result-rating" style="color: {!readDisturbResult.soft_ecc_stress_detected ? 'var(--fp-green-text)' : 'var(--fp-red-text)'}">
                 ● {!readDisturbResult.soft_ecc_stress_detected ? "Pass-Through Voltage Stable (No Soft ECC Stress)" : "Soft ECC Thrashing Detected"}
               </span>
               <span class="result-ratio">Read Drift: <strong>{readDisturbResult.drift_pct.toFixed(2)}%</strong></span>
@@ -457,7 +442,7 @@
               </div>
               <div class="metric-cell">
                 <span class="m-k">ECC Drift Status</span>
-                <span class="m-v" style="color: {!readDisturbResult.soft_ecc_stress_detected ? '#22c55e' : '#f59e0b'}">
+                <span class="m-v" style="color: {!readDisturbResult.soft_ecc_stress_detected ? 'var(--fp-green-text)' : 'var(--fp-yellow-text)'}">
                   {!readDisturbResult.soft_ecc_stress_detected ? "Nominal" : "High Jitter"}
                 </span>
               </div>
@@ -476,13 +461,6 @@
 
       {:else if activeTellTab === 5}
         <!-- Tell #5: Controller Remapping & Factory Defect Masking -->
-        <div class="tell-header">
-          <div class="tell-badge">Tell #5 (Bunnie Huang Teardown)</div>
-          <h3>Controller Bad-Block Table & FTL Virtualization</h3>
-          <p class="tell-desc">
-            Raw NAND flash silicon is inherently imperfect: between 5% and 20% of blocks fail testing at the silicon foundry. To make low-cost flash commercially viable, the embedded ARM / 8051 controller maintains an internal bad block table in reserved sectors, completely hiding physical flaws from macOS.
-          </p>
-        </div>
 
         <div class="defect-explainer-card">
           <div class="defect-bullet">
@@ -506,13 +484,6 @@
 
       {:else if activeTellTab === 6}
         <!-- Tell #6: Thermal Dissipation & Dickson Charge Pumps -->
-        <div class="tell-header">
-          <div class="tell-badge">Tell #6 (IEEE Micro / ACM SIGMETRICS)</div>
-          <h3>Thermal Dissipation & Dickson Charge Pump Stresses</h3>
-          <p class="tell-desc">
-            Flash writes are energetically expensive. On-chip Dickson charge pumps oscillate capacitors at high frequencies to boost 3.3V up to +18.5V tunneling bias. In compact SD cards and USB thumb drives lacking heatsinks, sustained write bursts quickly elevate silicon junction temperatures above 60°C, accelerating electron leakage and oxide breakdown.
-          </p>
-        </div>
 
         <div class="thermal-recom-card">
           <div class="thermal-recom-item">
@@ -539,619 +510,6 @@
   <DielectricEvidenceModal bind:isOpen={isEvidenceModalOpen} {health} />
 </div>
 
-<style>
-  .flash-diag-container {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    margin-top: 16px;
-  }
-
-  .diag-header-card {
-    background: rgba(18, 22, 34, 0.85);
-    border: 1px solid rgba(99, 102, 241, 0.3);
-    border-radius: 14px;
-    padding: 20px;
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 20px;
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-  }
-
-  .badge-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 8px;
-  }
-
-  .suite-badge {
-    font-size: 9px;
-    font-weight: 800;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    padding: 2px 7px;
-    border-radius: 4px;
-    background: rgba(99, 102, 241, 0.2);
-    color: #a5b4fc;
-    border: 1px solid rgba(99, 102, 241, 0.35);
-  }
-
-  .sd-status-badge {
-    font-size: 9px;
-    font-weight: 700;
-    padding: 2px 7px;
-    border-radius: 4px;
-    background: rgba(56, 189, 248, 0.15);
-    color: #38bdf8;
-    border: 1px solid rgba(56, 189, 248, 0.3);
-  }
-
-  .diag-title-area h2 {
-    margin: 0 0 6px;
-    font-size: 18px;
-    font-weight: 700;
-    color: #fff;
-    letter-spacing: -0.01em;
-  }
-
-  .diag-subtitle {
-    margin: 0;
-    font-size: 12px;
-    line-height: 1.5;
-    color: #94a3b8;
-    max-width: 680px;
-  }
-
-  .diag-actions {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    flex-shrink: 0;
-  }
-
-  .run-all-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    background: linear-gradient(135deg, #4f46e5, #6366f1);
-    color: #fff;
-    border: none;
-    padding: 10px 18px;
-    border-radius: 8px;
-    font-size: 12px;
-    font-weight: 700;
-    cursor: pointer;
-    box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35);
-    transition: all 0.15s;
-  }
-
-  .run-all-btn:hover:not(:disabled) {
-    background: linear-gradient(135deg, #4338ca, #4f46e5);
-    transform: translateY(-1px);
-    box-shadow: 0 6px 20px rgba(99, 102, 241, 0.5);
-  }
-
-  .run-all-btn:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-  }
-
-  .research-modal-btn {
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    color: #c7d2fe;
-    padding: 7px 14px;
-    border-radius: 8px;
-    font-size: 11px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.15s;
-  }
-
-  .research-modal-btn:hover {
-    background: rgba(255, 255, 255, 0.1);
-    color: #fff;
-  }
-
-  .error-banner {
-    background: rgba(239, 68, 68, 0.15);
-    border: 1px solid rgba(239, 68, 68, 0.35);
-    color: #fca5a5;
-    padding: 10px 14px;
-    border-radius: 8px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    font-size: 12px;
-  }
-
-  .err-close {
-    background: none;
-    border: none;
-    color: #fca5a5;
-    cursor: pointer;
-    font-size: 14px;
-  }
-
-  /* Silicon & Bunnie Huang Card */
-  .silicon-card {
-    background: rgba(18, 24, 38, 0.8);
-    border: 1px solid rgba(99, 102, 241, 0.3);
-    border-radius: 14px;
-    padding: 16px 20px;
-    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
-  }
-
-  .silicon-header {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 14px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-    padding-bottom: 10px;
-  }
-
-  .silicon-icon {
-    font-size: 24px;
-  }
-
-  .silicon-sub {
-    font-size: 11px;
-    color: #94a3b8;
-  }
-
-  .silicon-tier-badge {
-    margin-left: auto;
-    font-size: 10px;
-    font-weight: 700;
-    color: #22c55e;
-    background: rgba(34, 197, 94, 0.12);
-    border: 1px solid rgba(34, 197, 94, 0.25);
-    padding: 4px 10px;
-    border-radius: 6px;
-  }
-
-  .silicon-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: 12px;
-  }
-
-  .silicon-cell {
-    background: rgba(0, 0, 0, 0.25);
-    border: 1px solid rgba(255, 255, 255, 0.05);
-    border-radius: 8px;
-    padding: 10px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .cell-k {
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-    color: #94a3b8;
-  }
-
-  .cell-v {
-    font-size: 13px;
-    font-weight: 700;
-    color: #f1f5f9;
-  }
-
-  .cell-v.text-sm {
-    font-size: 11px;
-    font-weight: 500;
-    color: #cbd5e1;
-    line-height: 1.35;
-  }
-
-  .cell-note {
-    font-size: 9px;
-    color: #64748b;
-  }
-
-  .highlight-cpu {
-    color: #38bdf8;
-  }
-
-  .highlight-retention {
-    color: #a855f7;
-  }
-
-  /* Tells Section & Navigation */
-  .tells-section {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .section-title-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-
-  .section-title {
-    font-size: 14px;
-    font-weight: 800;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: #cbd5e1;
-  }
-
-  .tells-nav-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .tell-pill {
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    color: #94a3b8;
-    padding: 5px 10px;
-    border-radius: 6px;
-    font-size: 11px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.15s;
-  }
-
-  .tell-pill:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
-  }
-
-  .tell-pill.active {
-    background: rgba(99, 102, 241, 0.25);
-    border-color: #6366f1;
-    color: #fff;
-  }
-
-  .tell-card {
-    background: rgba(18, 22, 34, 0.8);
-    border: 1px solid rgba(99, 102, 241, 0.25);
-    border-radius: 14px;
-    padding: 20px;
-    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
-  }
-
-  .tell-header {
-    margin-bottom: 16px;
-  }
-
-  .tell-badge {
-    display: inline-block;
-    font-size: 9px;
-    font-weight: 800;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: rgba(99, 102, 241, 0.2);
-    color: #a5b4fc;
-    border: 1px solid rgba(99, 102, 241, 0.3);
-    margin-bottom: 6px;
-  }
-
-  .tell-header h3 {
-    margin: 0 0 6px;
-    font-size: 16px;
-    font-weight: 700;
-    color: #fff;
-  }
-
-  .tell-desc {
-    margin: 0;
-    font-size: 12px;
-    line-height: 1.5;
-    color: #cbd5e1;
-  }
-
-  .probe-controls {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 16px;
-    flex-wrap: wrap;
-  }
-
-  .probe-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    background: rgba(99, 102, 241, 0.2);
-    border: 1px solid rgba(99, 102, 241, 0.4);
-    color: #c7d2fe;
-    padding: 8px 16px;
-    border-radius: 8px;
-    font-size: 12px;
-    font-weight: 700;
-    cursor: pointer;
-    transition: all 0.15s;
-  }
-
-  .probe-btn:hover:not(:disabled) {
-    background: #6366f1;
-    color: #fff;
-  }
-
-  .probe-btn:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-  }
-
-  .probe-hint {
-    font-size: 11px;
-    color: #64748b;
-  }
-
-  /* Diagnostic Result Box */
-  .result-box {
-    background: rgba(0, 0, 0, 0.3);
-    border: 1px solid rgba(99, 102, 241, 0.3);
-    border-radius: 10px;
-    padding: 14px 16px;
-    margin-bottom: 16px;
-  }
-
-  .result-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 12px;
-    padding-bottom: 8px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  }
-
-  .result-rating {
-    font-size: 13px;
-    font-weight: 700;
-  }
-
-  .result-ratio {
-    font-size: 12px;
-    color: #cbd5e1;
-  }
-
-  .metrics-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-    gap: 10px;
-    margin-bottom: 12px;
-  }
-
-  .metric-cell {
-    background: rgba(255, 255, 255, 0.03);
-    border-radius: 6px;
-    padding: 8px 10px;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .m-k {
-    font-size: 9px;
-    font-weight: 700;
-    text-transform: uppercase;
-    color: #94a3b8;
-  }
-
-  .m-v {
-    font-size: 14px;
-    font-weight: 700;
-    color: #f8fafc;
-  }
-
-  .result-explanation {
-    font-size: 12px;
-    line-height: 1.45;
-    color: #e2e8f0;
-    margin-bottom: 6px;
-  }
-
-  .result-citation {
-    font-size: 10px;
-    color: #94a3b8;
-  }
-
-  /* Sparkline Bar */
-  .sparkline-section {
-    margin: 10px 0 12px;
-  }
-
-  .sparkline-title {
-    font-size: 10px;
-    font-weight: 700;
-    color: #94a3b8;
-    display: block;
-    margin-bottom: 6px;
-  }
-
-  .sparkline-bars {
-    display: flex;
-    align-items: flex-end;
-    gap: 4px;
-    height: 48px;
-    padding: 4px;
-    background: rgba(0, 0, 0, 0.25);
-    border-radius: 6px;
-  }
-
-  .bar-col {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    height: 100%;
-    justify-content: flex-end;
-  }
-
-  .bar-fill {
-    width: 100%;
-    border-radius: 2px 2px 0 0;
-    transition: height 0.2s;
-  }
-
-  .bar-lbl {
-    font-size: 8px;
-    color: #64748b;
-    margin-top: 2px;
-  }
-
-  /* Retention Cards */
-  .retention-explainer-card, .defect-explainer-card, .thermal-recom-card {
-    background: rgba(0, 0, 0, 0.25);
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: 10px;
-    padding: 16px;
-    margin-bottom: 16px;
-  }
-
-  .retention-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-    gap: 12px;
-    margin-bottom: 14px;
-  }
-
-  .retention-box {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .ret-k {
-    font-size: 10px;
-    color: #94a3b8;
-    text-transform: uppercase;
-    font-weight: 700;
-  }
-
-  .ret-v {
-    font-size: 15px;
-    font-weight: 700;
-    color: #f1f5f9;
-  }
-
-  .ret-sub {
-    font-size: 9px;
-    color: #64748b;
-  }
-
-  .refresh-action-box {
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
-    padding-top: 12px;
-  }
-
-  .refresh-action-box h4 {
-    margin: 0 0 4px;
-    font-size: 13px;
-    color: #38bdf8;
-  }
-
-  .refresh-action-box p {
-    margin: 0;
-    font-size: 11px;
-    line-height: 1.5;
-    color: #cbd5e1;
-  }
-
-  .defect-bullet {
-    display: flex;
-    gap: 12px;
-    margin-bottom: 12px;
-  }
-
-  .defect-bullet:last-child {
-    margin-bottom: 0;
-  }
-
-  .bullet-icon {
-    font-size: 20px;
-  }
-
-  .defect-bullet strong {
-    display: block;
-    font-size: 12px;
-    color: #f1f5f9;
-    margin-bottom: 2px;
-  }
-
-  .defect-bullet p {
-    margin: 0;
-    font-size: 11px;
-    line-height: 1.45;
-    color: #94a3b8;
-  }
-
-  .thermal-recom-item {
-    display: flex;
-    gap: 12px;
-    margin-bottom: 12px;
-  }
-
-  .thermal-recom-item:last-child {
-    margin-bottom: 0;
-  }
-
-  .thermal-recom-item .icon {
-    font-size: 20px;
-  }
-
-  .thermal-recom-item strong {
-    display: block;
-    font-size: 12px;
-    color: #f1f5f9;
-    margin-bottom: 2px;
-  }
-
-  .thermal-recom-item p {
-    margin: 0;
-    font-size: 11px;
-    line-height: 1.45;
-    color: #94a3b8;
-  }
-
-  .spinner {
-    display: inline-block;
-    width: 12px;
-    height: 12px;
-    border: 2px solid rgba(255, 255, 255, 0.3);
-    border-top-color: #fff;
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
-  }
-
-  @keyframes spin {
-    to { transform: rotate(360deg); }
-  }
-
-  .diag-evidence-btn {
-    margin-top: 6px;
-    background: rgba(56, 189, 248, 0.12);
-    border: 1px solid rgba(56, 189, 248, 0.3);
-    color: #38bdf8;
-    font-size: 10px;
-    font-weight: 600;
-    padding: 3px 6px;
-    border-radius: 4px;
-    cursor: pointer;
-    transition: all 0.15s ease;
-    display: inline-block;
-  }
-
-  .diag-evidence-btn:hover {
-    background: rgba(56, 189, 248, 0.25);
-    color: #ffffff;
-    box-shadow: 0 0 10px rgba(56, 189, 248, 0.2);
-  }
+<style lang="postcss">
+  @import "./flash-diagnostics/flashDiagnostics.css";
 </style>
