@@ -271,7 +271,8 @@
       <p>Select a volume to view health data</p>
     </div>
   {:else}
-    <div class="dashboard-content">
+    <div class="health-header-dock">
+      <div class="health-header-inner">
 
       <!-- Active Drive Focus Header -->
       <div class="card active-drive-focus-header">
@@ -337,6 +338,10 @@
         </div>
       </div>
 
+      </div>
+    </div>
+    <div class="health-scroll-body">
+      <div class="dashboard-content">
       <!-- Removable Drive Cluster Block Size & Reformat Advisor Banner -->
       {#if volume.kind !== "internal"}
         {@const clusterKb = volume.allocation_block_size ? Math.round(volume.allocation_block_size / 1024) : 4}
@@ -941,6 +946,7 @@
       </div>
     {/if}
 
+      </div>
     </div>
   {/if}
 </div>

@@ -23,6 +23,7 @@
   --fp-surface-elevated: var(--fp-bg-elevated);
   --fp-surface2: var(--fp-bg-subtle);
   --fp-surface-glass: rgba(15, 23, 42, 0.88);
+  --fp-dropdown-bg: #121826;
   --fp-card-bg: linear-gradient(135deg, rgba(30, 41, 59, 0.72) 0%, rgba(15, 23, 42, 0.86) 100%);
 
   --fp-border: rgba(255, 255, 255, 0.10);
@@ -99,6 +100,7 @@
     --fp-surface-elevated: var(--fp-bg-elevated);
     --fp-surface2: var(--fp-bg-subtle);
     --fp-surface-glass: rgba(248, 250, 252, 0.94);
+    --fp-dropdown-bg: #ffffff;
     --fp-card-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 250, 252, 0.98) 100%);
 
     --fp-border: rgba(15, 23, 42, 0.11);
@@ -162,6 +164,7 @@
   --fp-surface-elevated: var(--fp-bg-elevated);
   --fp-surface2: var(--fp-bg-subtle);
   --fp-surface-glass: rgba(248, 250, 252, 0.94);
+  --fp-dropdown-bg: #ffffff;
   --fp-card-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 250, 252, 0.98) 100%);
 
   --fp-border: rgba(15, 23, 42, 0.11);

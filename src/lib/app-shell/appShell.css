@@ -189,13 +189,11 @@
   left: 0;
   z-index: 999;
   min-width: 290px;
-  background: var(--fp-surface-elevated);
+  background: var(--fp-dropdown-bg);
   border: 1px solid var(--fp-border-highlight);
   border-radius: 12px;
   padding: 6px;
   box-shadow: var(--fp-shadow-modal);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
   animation: dropdownIn 0.15s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -541,13 +539,11 @@
   top: calc(100% + 8px);
   right: 0;
   width: 330px;
-  background: var(--fp-surface-elevated);
+  background: var(--fp-dropdown-bg);
   border: 1px solid var(--fp-border-highlight);
   border-radius: 12px;
   padding: 8px;
   box-shadow: var(--fp-shadow-modal);
-  backdrop-filter: blur(28px);
-  -webkit-backdrop-filter: blur(28px);
   z-index: 999999;
   animation: fadeInDropdown 0.14s cubic-bezier(0.16, 1, 0.3, 1);
 }

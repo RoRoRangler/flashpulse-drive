@@ -1088,12 +1088,13 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 30px;
+  padding: 28px;
   overflow-y: auto;
 }
 
 .ready-card {
+  margin: auto;
+  flex: none;
   max-width: 520px;
   width: 100%;
   background: var(--fp-bg-card);

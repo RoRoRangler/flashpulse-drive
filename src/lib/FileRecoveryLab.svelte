@@ -230,6 +230,7 @@
 </script>
 
 <div class="file-recovery-lab">
+  <div class="recovery-shell">
   <!-- Hero Banner -->
   <div class="recovery-hero">
     <div class="hero-header-row">
@@ -745,6 +746,7 @@
       </div>
     </div>
   {/if}
+  </div>
 </div>
 
 <style lang="postcss">

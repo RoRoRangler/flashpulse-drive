@@ -214,7 +214,7 @@
   line-height: 1.2;
 }
 
-.banner-content strong {
+.banner-content > strong {
   color: var(--fp-cyan-text);
   display: block;
   margin-bottom: 4px;
