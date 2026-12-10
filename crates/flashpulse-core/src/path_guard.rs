@@ -469,7 +469,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(16)]
+    #[kani::unwind(20)]
     fn proof_canonical_deletion_blocks_system_prefix_for_any_child() {
         let mut buf = *b"/System/xx";
         let b1: u8 = kani::any();
