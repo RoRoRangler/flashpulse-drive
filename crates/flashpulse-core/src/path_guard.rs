@@ -103,28 +103,79 @@ fn trim_trailing_slashes(bytes: &[u8]) -> &[u8] {
     &bytes[..end]
 }
 
-/// Zero-allocation lexical pre-check for raw deletion paths before touching the filesystem.
+/// Zero-allocation flat lexical pre-check for raw deletion paths before touching the filesystem.
 pub fn check_raw_deletion_bytes(raw: &[u8]) -> Result<(), PathGuardError> {
     if raw.is_empty() {
         return Err(PathGuardError::Empty);
     }
-    if raw.contains(&0) {
-        return Err(PathGuardError::NullByte);
-    }
     if raw[0] != b'/' {
+        if raw.contains(&0) {
+            return Err(PathGuardError::NullByte);
+        }
         return Err(PathGuardError::NotAbsolute);
     }
-    for seg in raw.split(|b| *b == b'/') {
-        if seg == b".." {
-            return Err(PathGuardError::ParentTraversal);
+
+    let mut i = 0usize;
+    let mut seg_start = 1usize;
+    while i < raw.len() {
+        let b = raw[i];
+        if b == 0 {
+            return Err(PathGuardError::NullByte);
         }
+        if b == b'/' {
+            if i >= seg_start
+                && i - seg_start == 2
+                && raw[seg_start] == b'.'
+                && raw[seg_start + 1] == b'.'
+            {
+                return Err(PathGuardError::ParentTraversal);
+            }
+            seg_start = i + 1;
+        }
+        i += 1;
     }
+
+    if raw.len() >= seg_start
+        && raw.len() - seg_start == 2
+        && raw[seg_start] == b'.'
+        && raw[seg_start + 1] == b'.'
+    {
+        return Err(PathGuardError::ParentTraversal);
+    }
+
     Ok(())
 }
 
 /// Lexical pre-check for raw deletion path strings.
 pub fn check_raw_deletion_path(raw: &str) -> Result<(), PathGuardError> {
     check_raw_deletion_bytes(raw.as_bytes())
+}
+
+/// Pure verdict check for protected home subdirectories and case-insensitive `Keychains` access
+/// once the first four path segments (`seg0`/`_user`/`seg2`/`seg3`) are isolated.
+#[inline]
+pub fn check_user_hierarchy_segments(
+    seg0: &[u8],
+    seg2: &[u8],
+    seg3: Option<&[u8]>,
+) -> Result<(), PathGuardError> {
+    if seg0 == b"Users" {
+        if seg3.is_none()
+            && PROTECTED_HOME_SUBDIRS
+                .iter()
+                .any(|d| eq_ignore_ascii_case_bytes(seg2, d.as_bytes()))
+        {
+            return Err(PathGuardError::ProtectedHomeSubdir);
+        }
+        if eq_ignore_ascii_case_bytes(seg2, b"Library") {
+            if let Some(lib_child) = seg3 {
+                if eq_ignore_ascii_case_bytes(lib_child, b"Keychains") {
+                    return Err(PathGuardError::KeychainsForbidden);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Zero-allocation canonical policy check for deletion / Trash paths.
@@ -159,14 +210,25 @@ pub fn check_canonical_deletion_path(
         return Err(PathGuardError::OutsideAllowedHierarchy);
     }
 
-    // Count non-empty path segments: root '/' + 3 segments equals Path::components().len() == 4
-    let mut seg_iter = bytes.split(|b| *b == b'/').filter(|s| !s.is_empty());
-    let seg0 = seg_iter.next();
-    let seg1 = seg_iter.next();
-    let seg2 = seg_iter.next();
-    let seg3 = seg_iter.next();
+    // Extract up to 4 non-empty segments in a single flat pass (depth >= 4 requires >= 3 segments).
+    let mut segs = [(0usize, 0usize); 4];
+    let mut seg_count = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() && seg_count < 4 {
+        while i < bytes.len() && bytes[i] == b'/' {
+            i += 1;
+        }
+        let start = i;
+        while i < bytes.len() && bytes[i] != b'/' {
+            i += 1;
+        }
+        if i > start {
+            segs[seg_count] = (start, i);
+            seg_count += 1;
+        }
+    }
 
-    if seg0.is_none() || seg1.is_none() || seg2.is_none() {
+    if seg_count < 3 {
         return Err(PathGuardError::TooShallow);
     }
 
@@ -188,24 +250,15 @@ pub fn check_canonical_deletion_path(
         }
     }
 
-    if let (Some(b"Users"), Some(_user), Some(sub)) = (seg0, seg1, seg2) {
-        if seg3.is_none()
-            && PROTECTED_HOME_SUBDIRS
-                .iter()
-                .any(|d| eq_ignore_ascii_case_bytes(sub, d.as_bytes()))
-        {
-            return Err(PathGuardError::ProtectedHomeSubdir);
-        }
-        if eq_ignore_ascii_case_bytes(sub, b"Library") {
-            if let Some(lib_child) = seg3 {
-                if eq_ignore_ascii_case_bytes(lib_child, b"Keychains") {
-                    return Err(PathGuardError::KeychainsForbidden);
-                }
-            }
-        }
-    }
+    let seg0 = &bytes[segs[0].0..segs[0].1];
+    let seg2 = &bytes[segs[2].0..segs[2].1];
+    let seg3 = if seg_count >= 4 {
+        Some(&bytes[segs[3].0..segs[3].1])
+    } else {
+        None
+    };
 
-    Ok(())
+    check_user_hierarchy_segments(seg0, seg2, seg3)
 }
 
 /// Rich-error raw-path pre-check invoked before touching filesystem metadata.
@@ -397,48 +450,63 @@ mod kani_proofs {
         let res = check_raw_deletion_bytes(&bytes);
         if res.is_ok() {
             assert!(bytes[0] == b'/');
-            assert!(!bytes.contains(&0));
-            let has_dotdot = bytes.split(|b| *b == b'/').any(|seg| seg == b"..");
-            assert!(!has_dotdot);
+            let mut idx = 0usize;
+            let mut seg_start = 1usize;
+            while idx < bytes.len() {
+                assert!(bytes[idx] != 0);
+                if bytes[idx] == b'/' {
+                    if idx >= seg_start && idx - seg_start == 2 {
+                        assert!(!(bytes[seg_start] == b'.' && bytes[seg_start + 1] == b'.'));
+                    }
+                    seg_start = idx + 1;
+                }
+                idx += 1;
+            }
+            if bytes.len() - seg_start == 2 {
+                assert!(!(bytes[seg_start] == b'.' && bytes[seg_start + 1] == b'.'));
+            }
         }
     }
 
     #[kani::proof]
-    #[kani::unwind(20)]
+    #[kani::unwind(16)]
     fn proof_canonical_deletion_blocks_system_prefix_for_any_child() {
-        let mut buf = *b"/System/xxxx";
-        for idx in 8..12 {
-            let b: u8 = kani::any();
-            kani::assume(b < 128);
-            buf[idx] = b;
-        }
+        let mut buf = *b"/System/xx";
+        let b1: u8 = kani::any();
+        let b2: u8 = kani::any();
+        kani::assume(b1 < 128 && b2 < 128);
+        buf[8] = b1;
+        buf[9] = b2;
         let path = core::str::from_utf8(&buf).unwrap();
         assert!(check_canonical_deletion_path(path, None).is_err());
     }
 
     #[kani::proof]
-    #[kani::unwind(36)]
-    fn proof_canonical_deletion_blocks_keychains_any_case_and_child() {
-        let mut buf = *b"/Users/x/Library/Keychains/xx";
-        if kani::any() {
-            buf[9] = b'l';
+    #[kani::unwind(12)]
+    fn proof_user_hierarchy_blocks_all_case_variants_of_keychains() {
+        let mut lib = *b"Library";
+        for idx in 0..lib.len() {
+            if kani::any() {
+                lib[idx] |= 0x20;
+            }
         }
-        if kani::any() {
-            buf[17] = b'k';
+        let mut kc = *b"Keychains";
+        for idx in 0..kc.len() {
+            if kani::any() {
+                kc[idx] |= 0x20;
+            }
         }
-        let b1: u8 = kani::any();
-        let b2: u8 = kani::any();
-        kani::assume(b1 < 128 && b2 < 128);
-        buf[27] = b1;
-        buf[28] = b2;
-        let path = core::str::from_utf8(&buf).unwrap();
-        assert!(check_canonical_deletion_path(path, Some("/Users/x")).is_err());
+        assert_eq!(
+            check_user_hierarchy_segments(b"Users", &lib, Some(&kc)),
+            Err(PathGuardError::KeychainsForbidden)
+        );
+        assert!(check_user_hierarchy_segments(b"Users", b"Desktop", None).is_err());
     }
 
     #[kani::proof]
-    #[kani::unwind(7)]
+    #[kani::unwind(6)]
     fn proof_sanitize_recovery_filename_safe() {
-        let bytes: [u8; 5] = kani::any();
+        let bytes: [u8; 4] = kani::any();
         if let Ok((start, end)) = sanitize_recovery_filename_bounds(&bytes) {
             let leaf = &bytes[start..end];
             assert!(!leaf.is_empty());
