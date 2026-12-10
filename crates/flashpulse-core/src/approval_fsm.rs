@@ -1,9 +1,9 @@
 //! Pure, deterministic destructive-format approval FSM, ordered runner protocol,
 //! and bounds-safe block index math.
 //!
-//! Separated from Tauri IPC and macOS `diskutil`/`newfs_exfat` invocations so single-use
-//! non-replay, TTL expiration, scope/UUID binding, and strict revalidate-before-write
-//! ordering can be proven directly with `#[cfg(kani)]` and fault-injection tests.
+//! Uses a single generic single-use verification routine (`consume_approval_generic`)
+//! shared by both production callers and `#[cfg(kani)]` bounded model checking proofs so
+//! there is zero drift between verified model code and shipped runtime behavior.
 
 /// Maximum lifetime of a single-use formatting approval token (seconds).
 pub const APPROVAL_TTL_SECS: u64 = 60;
@@ -16,77 +16,72 @@ pub struct MediaIdentity {
     pub media_uuid: Option<String>,
 }
 
-/// Copyable zero-allocation verdict error for symbolic proof checking of approval consumption.
+/// Typed approval verification verdict error shared across symbolic proofs and production wrappers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ApprovalError {
+pub enum ApprovalConsumeError<E = ()> {
     MissingApproval,
     TokenMismatch,
     OperationMismatch,
     ScopeMismatch,
     Expired,
     MediaIdentityMismatch,
+    IdentityLookup(E),
 }
 
-/// Zero-allocation approval record used inside Kani bounded model checks.
+/// Single-use approval record parameterized by token, operation, scope, and media-identity types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ApprovalCore {
-    pub token: u128,
-    pub operation_id: u8,
-    pub scope_hash: u64,
-    pub size: u64,
-    pub uuid_hash: u64,
-    pub has_uuid: bool,
+pub struct ApprovalRecord<T, O, S, M> {
+    pub token: T,
+    pub operation: O,
+    pub scope: S,
+    pub media: M,
 }
 
-/// Zero-allocation single-use approval verifier.
+/// Type alias used by the Tauri desktop backend (`String` token/operation, typed scope, `MediaIdentity`).
+pub type ApprovalTicket<S> = ApprovalRecord<String, String, S, MediaIdentity>;
+
+/// Single source-of-truth single-use approval verifier.
 ///
-/// Unconditionally consumes `*slot` via `slot.take()` before validating fields so a
+/// Unconditionally consumes `*slot` via `slot.take()` before validating any field so a
 /// rejected attempt (wrong token, expired TTL, wrong scope, or swapped media) can never
 /// leave the ticket active for replay.
-#[allow(clippy::too_many_arguments)]
-pub fn consume_approval_core(
-    slot: &mut Option<ApprovalCore>,
-    token: u128,
-    operation_id: u8,
-    scope_hash: u64,
+pub fn consume_approval_generic<T, O, S, M, E>(
+    slot: &mut Option<ApprovalRecord<T, O, S, M>>,
+    token: &T,
+    operation: &O,
+    scope: &S,
     elapsed_secs: u64,
     ttl_secs: u64,
-    actual_size: u64,
-    actual_uuid_hash: u64,
-    actual_has_uuid: bool,
-) -> Result<ApprovalCore, ApprovalError> {
-    let approval = slot.take().ok_or(ApprovalError::MissingApproval)?;
-    if approval.token != token {
-        return Err(ApprovalError::TokenMismatch);
+    identity: impl FnOnce() -> Result<M, E>,
+) -> Result<M, ApprovalConsumeError<E>>
+where
+    T: PartialEq,
+    O: PartialEq,
+    S: PartialEq,
+    M: PartialEq,
+{
+    let approval = slot.take().ok_or(ApprovalConsumeError::MissingApproval)?;
+    if approval.token != *token {
+        return Err(ApprovalConsumeError::TokenMismatch);
     }
-    if approval.operation_id != operation_id {
-        return Err(ApprovalError::OperationMismatch);
+    if approval.operation != *operation {
+        return Err(ApprovalConsumeError::OperationMismatch);
     }
-    if approval.scope_hash != scope_hash {
-        return Err(ApprovalError::ScopeMismatch);
+    if approval.scope != *scope {
+        return Err(ApprovalConsumeError::ScopeMismatch);
     }
     if elapsed_secs >= ttl_secs {
-        return Err(ApprovalError::Expired);
+        return Err(ApprovalConsumeError::Expired);
     }
-    if approval.size != actual_size
-        || approval.has_uuid != actual_has_uuid
-        || (approval.has_uuid && approval.uuid_hash != actual_uuid_hash)
-    {
-        return Err(ApprovalError::MediaIdentityMismatch);
+    let live_identity = identity().map_err(ApprovalConsumeError::IdentityLookup)?;
+    if approval.media != live_identity {
+        return Err(ApprovalConsumeError::MediaIdentityMismatch);
     }
-    Ok(approval)
+    Ok(approval.media)
 }
 
-/// Rich application-level approval ticket bound to operation, JSON/typed scope, and media identity.
-pub struct ApprovalTicket<S> {
-    pub token: String,
-    pub operation: String,
-    pub scope: S,
-    pub media: MediaIdentity,
-}
-
-/// Consume a rich approval ticket once, rejecting replay, expiry (`>= 60s`), scope drift,
-/// or live media identity change.
+/// Consume a rich application-level approval ticket once, rejecting replay, expiry (`>= 60s`),
+/// scope drift, or live media identity change.
 pub fn consume_approval_ticket<S: PartialEq>(
     slot: &mut Option<ApprovalTicket<S>>,
     token: &str,
@@ -95,16 +90,22 @@ pub fn consume_approval_ticket<S: PartialEq>(
     elapsed_secs: u64,
     identity: impl FnOnce() -> Result<MediaIdentity, String>,
 ) -> Result<MediaIdentity, String> {
-    let approval = slot.take().ok_or("Confirmation required")?;
-    if approval.token != token
-        || approval.operation != operation
-        || &approval.scope != scope
-        || elapsed_secs >= APPROVAL_TTL_SECS
-        || approval.media != identity()?
-    {
-        return Err("Approval expired or target or scope changed".into());
+    let token_owned = token.to_owned();
+    let op_owned = operation.to_owned();
+    match consume_approval_generic(
+        slot,
+        &token_owned,
+        &op_owned,
+        scope,
+        elapsed_secs,
+        APPROVAL_TTL_SECS,
+        identity,
+    ) {
+        Ok(media) => Ok(media),
+        Err(ApprovalConsumeError::MissingApproval) => Err("Confirmation required".into()),
+        Err(ApprovalConsumeError::IdentityLookup(err)) => Err(err),
+        Err(_) => Err("Approval expired or target or scope changed".into()),
     }
-    Ok(approval.media)
 }
 
 /// Ordered 4-step runner contract for guarded destructive formatting.
@@ -143,64 +144,72 @@ mod kani_proofs {
     use super::*;
     use core::cell::Cell;
 
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct CopyMediaIdentity {
+        device_id: u32,
+        size: u64,
+        uuid_hash: u64,
+    }
+
     #[kani::proof]
     #[kani::unwind(4)]
     fn proof_approval_single_use_ttl_and_scope_binding() {
-        let initial = ApprovalCore {
-            token: kani::any(),
-            operation_id: kani::any(),
-            scope_hash: kani::any(),
+        let initial_media = CopyMediaIdentity {
+            device_id: kani::any(),
             size: kani::any(),
             uuid_hash: kani::any(),
-            has_uuid: kani::any(),
         };
-        let mut slot = Some(initial);
+        let initial_token: u128 = kani::any();
+        let initial_op: u8 = kani::any();
+        let initial_scope: u64 = kani::any();
+
+        let mut slot = Some(ApprovalRecord {
+            token: initial_token,
+            operation: initial_op,
+            scope: initial_scope,
+            media: initial_media,
+        });
 
         let token: u128 = kani::any();
-        let operation_id: u8 = kani::any();
-        let scope_hash: u64 = kani::any();
+        let operation: u8 = kani::any();
+        let scope: u64 = kani::any();
         let elapsed_secs: u64 = kani::any();
-        let actual_size: u64 = kani::any();
-        let actual_uuid_hash: u64 = kani::any();
-        let actual_has_uuid: bool = kani::any();
+        let live_media = CopyMediaIdentity {
+            device_id: kani::any(),
+            size: kani::any(),
+            uuid_hash: kani::any(),
+        };
 
-        let res = consume_approval_core(
+        let res = consume_approval_generic::<u128, u8, u64, CopyMediaIdentity, ()>(
             &mut slot,
-            token,
-            operation_id,
-            scope_hash,
+            &token,
+            &operation,
+            &scope,
             elapsed_secs,
             APPROVAL_TTL_SECS,
-            actual_size,
-            actual_uuid_hash,
-            actual_has_uuid,
+            || Ok(live_media),
         );
 
         // Single-use invariant: slot is unconditionally empty after any consumption attempt.
         assert!(slot.is_none());
 
         // Second attempt must ALWAYS fail with MissingApproval (no replay).
-        let replay = consume_approval_core(
+        let replay = consume_approval_generic::<u128, u8, u64, CopyMediaIdentity, ()>(
             &mut slot,
-            initial.token,
-            initial.operation_id,
-            initial.scope_hash,
+            &initial_token,
+            &initial_op,
+            &initial_scope,
             0,
             APPROVAL_TTL_SECS,
-            initial.size,
-            initial.uuid_hash,
-            initial.has_uuid,
+            || Ok(initial_media),
         );
-        assert_eq!(replay, Err(ApprovalError::MissingApproval));
+        assert_eq!(replay, Err(ApprovalConsumeError::MissingApproval));
 
-        let matches_all = token == initial.token
-            && operation_id == initial.operation_id
-            && scope_hash == initial.scope_hash
+        let matches_all = token == initial_token
+            && operation == initial_op
+            && scope == initial_scope
             && elapsed_secs < APPROVAL_TTL_SECS
-            && actual_size == initial.size
-            && actual_has_uuid == initial.has_uuid
-            && (!initial.has_uuid || actual_uuid_hash == initial.uuid_hash);
-
+            && live_media == initial_media;
         assert_eq!(res.is_ok(), matches_all);
     }
 
@@ -339,6 +348,33 @@ mod tests {
                 None => prop_assert_eq!(blocks, 0),
                 Some(idx) => prop_assert!(idx < blocks),
             }
+        }
+
+        #[test]
+        fn prop_approval_generic_single_use(
+            t1 in any::<u128>(),
+            t2 in any::<u128>(),
+            elapsed in 0u64..120,
+            s1 in any::<u64>(),
+            s2 in any::<u64>(),
+        ) {
+            let mut slot = Some(ApprovalRecord {
+                token: t1,
+                operation: 1u8,
+                scope: s1,
+                media: 99u64,
+            });
+            let ok = consume_approval_generic::<u128, u8, u64, u64, ()>(
+                &mut slot,
+                &t2,
+                &1u8,
+                &s2,
+                elapsed,
+                APPROVAL_TTL_SECS,
+                || Ok(99u64),
+            ).is_ok();
+            prop_assert!(slot.is_none());
+            prop_assert_eq!(ok, t1 == t2 && s1 == s2 && elapsed < APPROVAL_TTL_SECS);
         }
     }
 }

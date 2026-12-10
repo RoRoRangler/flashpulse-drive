@@ -166,20 +166,7 @@ pub fn clear_advisor_telemetry_log() {
 
 // Providers may echo credentials in JSON values, object keys, or plain text.
 fn sanitize(value: &mut Value, secrets: &[&str]) {
-    let sensitive = |s: &str| {
-        secrets
-            .iter()
-            .any(|secret| !secret.is_empty() && s.contains(*secret))
-    };
-    match value {
-        Value::String(s) if sensitive(s) => s.clear(),
-        Value::Object(map) => map.retain(|k, v| {
-            sanitize(v, secrets);
-            !sensitive(k)
-        }),
-        Value::Array(items) => items.iter_mut().for_each(|v| sanitize(v, secrets)),
-        _ => {}
-    }
+    flashpulse_core::privacy::sanitize_json_secrets(value, secrets);
 }
 
 /// Validate an API key against header/config/CLI injection characters.
@@ -194,21 +181,7 @@ pub fn validate_endpoint_url(url: &str) -> Result<String, String> {
 
 /// Format API key into a safe preview without revealing the secret (e.g. "ts_...abcd")
 pub fn format_key_preview(key: &str) -> String {
-    let trimmed = key.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    if trimmed.len() <= 8 {
-        return "••••••••".to_string();
-    }
-
-    let prefix_len = 3.min(trimmed.len());
-    let suffix_len = 4.min(trimmed.len().saturating_sub(prefix_len));
-    format!(
-        "{}...{}",
-        &trimmed[..prefix_len],
-        &trimmed[trimmed.len() - suffix_len..]
-    )
+    flashpulse_core::privacy::format_key_preview(key)
 }
 
 #[cfg(target_os = "macos")]
@@ -420,11 +393,8 @@ pub fn remove_jev_key() -> Result<(), String> {
 
 /// Build privacy-preserving outbound telemetry payload (redacts user volume name).
 pub fn build_outbound_payload(telemetry: &JevDriveTelemetry) -> serde_json::Value {
-    let redacted_volume_name = if telemetry.is_removable {
-        "external_volume"
-    } else {
-        "internal_volume"
-    };
+    let redacted_volume_name =
+        flashpulse_core::privacy::redact_volume_label(telemetry.is_removable);
 
     serde_json::json!({
         "system": "FlashPulse Drive Telemetry Triage",

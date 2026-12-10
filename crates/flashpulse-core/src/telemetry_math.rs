@@ -215,40 +215,6 @@ mod kani_proofs {
             assert_eq!(score, 5);
         }
     }
-
-    #[kani::proof]
-    #[kani::unwind(4)]
-    fn proof_thermal_estimate_never_overflows() {
-        let chassis: u8 = kani::any();
-        let is_sd: bool = kani::any();
-        let is_usb: bool = kani::any();
-        let mb_s = f64::from_bits(kani::any());
-
-        let (est, delta) = estimate_thermal_celsius(chassis, is_sd, is_usb, mb_s);
-        assert!(matches!(delta, 1 | 5 | 10 | 16));
-        assert!(est >= delta);
-    }
-
-    #[kani::proof]
-    #[kani::unwind(4)]
-    fn proof_factory_age_dielectric_bounds() {
-        let mfg_y: i32 = kani::any();
-        let mfg_m: i32 = kani::any();
-        let cur_y: i32 = kani::any();
-        let cur_m: i32 = kani::any();
-
-        let out = calculate_factory_age_and_dielectric_at(mfg_y, mfg_m, cur_y, cur_m);
-        let valid = (1990..=2100).contains(&mfg_y)
-            && (1..=12).contains(&mfg_m)
-            && (1990..=2100).contains(&cur_y)
-            && (1..=12).contains(&cur_m);
-        assert_eq!(out.is_some(), valid);
-        if let Some((age, ret, fatigue)) = out {
-            assert!(age.is_finite() && age >= 0.0);
-            assert!(ret.is_finite() && ret >= 0.5);
-            assert!((30..=99).contains(&fatigue));
-        }
-    }
 }
 
 #[cfg(test)]
@@ -330,6 +296,38 @@ mod tests {
             prop_assert!(m_cool_fresh.estimated_retention_years.is_finite());
             prop_assert!(m_hot_worn.estimated_retention_years.is_finite());
             prop_assert!(m_hot_worn.estimated_retention_years <= m_cool_fresh.estimated_retention_years + 1e-12);
+        }
+
+        #[test]
+        fn prop_factory_age_dielectric_bounds(
+            mfg_y in 1950i32..2150,
+            mfg_m in -2i32..16,
+            cur_y in 1950i32..2150,
+            cur_m in -2i32..16,
+        ) {
+            let res = calculate_factory_age_and_dielectric_at(mfg_y, mfg_m, cur_y, cur_m);
+            let valid = (1990..=2100).contains(&mfg_y)
+                && (1..=12).contains(&mfg_m)
+                && (1990..=2100).contains(&cur_y)
+                && (1..=12).contains(&cur_m);
+            prop_assert_eq!(res.is_some(), valid);
+            if let Some((age, ret, fatigue)) = res {
+                prop_assert!(age.is_finite() && age >= 0.0);
+                prop_assert!(ret.is_finite() && ret >= 0.5);
+                prop_assert!((30..=99).contains(&fatigue));
+            }
+        }
+
+        #[test]
+        fn prop_thermal_estimate_saturating_and_nan_safe(
+            chassis in any::<u8>(),
+            is_sd in any::<bool>(),
+            is_usb in any::<bool>(),
+            mb_s in prop::num::f64::ANY,
+        ) {
+            let (est, delta) = estimate_thermal_celsius(chassis, is_sd, is_usb, mb_s);
+            prop_assert!(matches!(delta, 1 | 5 | 10 | 16));
+            prop_assert!(est >= delta);
         }
     }
 }

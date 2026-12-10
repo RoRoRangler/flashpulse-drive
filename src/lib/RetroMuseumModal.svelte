@@ -1,7 +1,22 @@
 <script lang="ts">
   import RetroDriveLoader from "./RetroDriveLoader.svelte";
-  import { accessLatency, mechanicsForCategory, type MuseumCategory } from "./retro-museum/helpers";
-  import { mechanics, type DriveMechanicId } from "./retroStorageData";
+  import { mechanics, type DriveMechanicId, type HistoricalMechanic } from "./retroStorageData";
+
+  type MuseumCategory = "all" | "early" | "magnetic" | "hybrid" | "enterprise";
+
+  function mechanicsForCategory(category: MuseumCategory) {
+    if (category === "all") return mechanics;
+    return mechanics.filter(
+      (era) => era.category === category || (category === "magnetic" && era.category === "optical"),
+    );
+  }
+
+  function accessLatency(era: HistoricalMechanic) {
+    if (era.rpmOrSpeed.includes("0 RPM")) return "6 μs";
+    if (era.year < 1970) return "600 ms";
+    if (era.year < 2000) return "8.5 ms";
+    return "0.1 ms (Cached)";
+  }
 
   let {
     isOpen = $bindable(false),

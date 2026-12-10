@@ -10,6 +10,7 @@ pub mod approval_fsm;
 pub mod carving;
 pub mod os_traits;
 pub mod path_guard;
+pub mod privacy;
 pub mod telemetry_math;
 pub mod validation;
 pub mod worker_fsm;

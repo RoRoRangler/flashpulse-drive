@@ -1,6 +1,11 @@
 <script lang="ts">
-  import { temperatureDescription } from "./helpers";
   import type { DriveHealth, Volume, WearActuarialModel } from "../types";
+
+  function temperatureDescription(celsius: number): string {
+    if (celsius < 55) return "Optimal operating range";
+    if (celsius < 70) return "Warm under active load";
+    return "Thermal throttling risk";
+  }
   import { healthColor, healthLabel } from "../types";
   import ExplainTooltip from "../ExplainTooltip.svelte";
   import PermissionExplainer from "../ui/PermissionExplainer.svelte";

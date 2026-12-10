@@ -49,9 +49,9 @@ These checks run automatically on every pull request in `.github/workflows/ci.ym
 | Gate | Command | What It Attests |
 | :--- | :--- | :--- |
 | **Formatting & Lints** | `cargo fmt --all -- --check`<br>`cargo clippy --workspace --all-targets -- -D warnings` | Zero formatting drift and zero compiler/Clippy warnings across `crates/flashpulse-core` and `src-tauri/`. |
-| **Rust Unit, Property & Fault-Injection Suites** | `cargo test --workspace` | **144 passing tests** (**48** in `flashpulse-core` incl. **18 `proptest` property tests across all 8 modules**, **7 `MockDiskRunner` plist fault-injection tests**, and multithreaded `WorkerCoordinator` FSM barrier tests + **96** in `src-tauri`; 2 physical-disk tests ignored without lab hardware). |
+| **Rust Unit, Property & Fault-Injection Suites** | `cargo test --workspace` | **151 passing tests** (**55** in `flashpulse-core` incl. `proptest` property tests across all **9** modules, **7 `MockDiskRunner` plist fault-injection tests**, and multithreaded `WorkerCoordinator` FSM barrier tests + **96** in `src-tauri`; 2 physical-disk tests ignored without lab hardware). |
 | **CI Nightly Miri** | `cargo +nightly miri test -p flashpulse-core` | Runs automatically in CI (`ubuntu-latest` `rust-core-formal` job when core/workspace paths change) to verify strict provenance, zero UB in `AlignedBuffer` cross-thread drops, and panic-free binary carving. |
-| **CI Kani Bounded Model Checking** | `cargo kani -p flashpulse-core --output-format=terse` | Runs automatically in CI (`ubuntu-latest` `rust-core-kani` job, Kani `0.68.0`) verifying **17 `#[kani::proof]` harnesses across 7 modules** (`aligned_buffer`: 2, `carving`: 3, `validation`: 2, `worker_fsm`: 1, `path_guard`: 3, `approval_fsm`: 3, `telemetry_math`: 3). |
+| **CI Kani Bounded Model Checking** | `cargo kani -p flashpulse-core --output-format=terse` | Runs automatically in CI (`ubuntu-latest` `rust-core-kani` job, Kani `0.68.0`) verifying **17 `#[kani::proof]` harnesses across 8 modules** (`aligned_buffer`: 2, `carving`: 3, `validation`: 3, `worker_fsm`: 1, `path_guard`: 3, `approval_fsm`: 3, `telemetry_math`: 1, `privacy`: 1). |
 | **Frontend Type, Test & Build Gates** | `npm run check`<br>`npm test`<br>`npm run build` | Zero Svelte 5 / TypeScript diagnostics, passing Vitest suites, and clean production Vite bundle output. |
 | **Static Security & PII Hygiene Check** | Step 9 (`python3`) in `./scripts/verify-all.sh` | Enforces 0 actual `chmod 666` command invocations, 0 `{@html` XSS sinks in `src/`, 0 `Command::new("git")` calls in Rust, 0 personal home path leaks in source/docs/`dist/`, and 0 `BrowserMock` strings in `dist/`. |
 
@@ -64,7 +64,7 @@ Because `Miri` and `Kani` require specialized toolchains, `./scripts/verify-all.
   rustup toolchain install nightly --component miri
   cargo +nightly miri test -p flashpulse-core
   ```
-- **Local Kani Bounded Model Checking** (optional locally, mandatory on CI — **17 `#[cfg(kani)]` harnesses** across `aligned_buffer.rs`, `carving.rs`, `validation.rs`, `worker_fsm.rs`, `path_guard.rs`, `approval_fsm.rs`, and `telemetry_math.rs`):
+- **Local Kani Bounded Model Checking** (optional locally, mandatory on CI — **17 `#[cfg(kani)]` harnesses** across `aligned_buffer.rs`, `carving.rs`, `validation.rs`, `worker_fsm.rs`, `path_guard.rs`, `approval_fsm.rs`, `telemetry_math.rs`, and `privacy.rs`):
   ```bash
   cargo install --locked kani-verifier && cargo kani setup
   cargo kani -p flashpulse-core --output-format=terse

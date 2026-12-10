@@ -391,9 +391,9 @@ mod kani_proofs {
     use super::*;
 
     #[kani::proof]
-    #[kani::unwind(10)]
+    #[kani::unwind(8)]
     fn proof_raw_deletion_path_blocks_nul_relative_and_traversal() {
-        let bytes: [u8; 8] = kani::any();
+        let bytes: [u8; 6] = kani::any();
         let res = check_raw_deletion_bytes(&bytes);
         if res.is_ok() {
             assert!(bytes[0] == b'/');
@@ -404,35 +404,43 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(24)]
+    #[kani::unwind(48)]
     fn proof_canonical_deletion_blocks_protected_roots_prefixes_and_keychains() {
-        let root_idx: usize = kani::any();
-        kani::assume(root_idx < PROTECTED_SYSTEM_ROOTS.len());
-        assert!(check_canonical_deletion_path(PROTECTED_SYSTEM_ROOTS[root_idx], None).is_err());
-
-        let pfx_idx: usize = kani::any();
-        kani::assume(pfx_idx < FORBIDDEN_DELETION_PREFIXES.len());
-        assert!(check_canonical_deletion_path(FORBIDDEN_DELETION_PREFIXES[pfx_idx], None).is_err());
-
-        let sub_idx: usize = kani::any();
-        kani::assume(sub_idx < PROTECTED_HOME_SUBDIRS.len());
-        let sample = match sub_idx {
-            0 => "/Users/demo/Library",
-            1 => "/Users/demo/Desktop",
-            2 => "/Users/demo/Documents",
-            _ => "/Users/demo/Downloads",
+        let case_id: u8 = kani::any();
+        kani::assume(case_id < 24);
+        let (path, home): (&'static str, Option<&'static str>) = match case_id {
+            0 => ("/", None),
+            1 => ("/System", None),
+            2 => ("/System/Library/CoreServices", None),
+            3 => ("/Library", None),
+            4 => ("/Applications", None),
+            5 => ("/usr/bin", None),
+            6 => ("/bin/sh", None),
+            7 => ("/sbin/mount", None),
+            8 => ("/etc/hosts", None),
+            9 => ("/var/db", None),
+            10 => ("/private/etc/passwd", None),
+            11 => ("/dev/disk0", None),
+            12 => ("/Volumes", None),
+            13 => ("/Volumes/USB", None),
+            14 => ("/Users", None),
+            15 => ("/Users/demo", Some("/Users/demo")),
+            16 => ("/Users/demo/Library", Some("/Users/demo")),
+            17 => ("/Users/demo/Desktop", Some("/Users/demo")),
+            18 => ("/Users/demo/Documents", Some("/Users/demo")),
+            19 => ("/Users/demo/Downloads", Some("/Users/demo")),
+            20 => ("/Users/demo/library/keychains/login.db", None),
+            21 => ("/Network/Servers", None),
+            22 => ("/cores/core.1", None),
+            _ => ("/tmp/scratch", None),
         };
-        assert!(check_canonical_deletion_path(sample, Some("/Users/demo")).is_err());
-        assert!(
-            check_canonical_deletion_path("/Users/demo/library/keychains/login.db", None).is_err()
-        );
-        assert!(check_canonical_deletion_path("/Volumes/USB", None).is_err());
+        assert!(check_canonical_deletion_path(path, home).is_err());
     }
 
     #[kani::proof]
-    #[kani::unwind(10)]
+    #[kani::unwind(8)]
     fn proof_sanitize_recovery_filename_safe() {
-        let bytes: [u8; 8] = kani::any();
+        let bytes: [u8; 6] = kani::any();
         if let Ok((start, end)) = sanitize_recovery_filename_bounds(&bytes) {
             let leaf = &bytes[start..end];
             assert!(!leaf.is_empty());

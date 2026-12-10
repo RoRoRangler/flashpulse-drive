@@ -6,9 +6,7 @@
   import { formatBytes } from "./types";
   import Icon from "./ui/Icon.svelte";
   import PermissionExplainer from "./ui/PermissionExplainer.svelte";
-  import { tasks } from "./overview-landing/tasks";
-  import { workloads, meetsWorkloadTarget } from "./overview-landing/workloads";
-  import { formatRelativeTime, volumeIconName, getClusterVerdict } from "./overview-landing/helpers";
+  import { tasks, workloads, meetsWorkloadTarget, formatRelativeTime, volumeIconName, getClusterVerdict } from "./overview-landing/helpers";
 
   let {
     volume,

@@ -14,8 +14,13 @@
   import PermissionExplainer from "./ui/PermissionExplainer.svelte";
   import HealthMetrics from "./health-dashboard/HealthMetrics.svelte";
   import { historyChartOptions } from "./health-dashboard/chartOptions";
-  import { guessDevice } from "./health-dashboard/helpers";
   import Icon from "./ui/Icon.svelte";
+
+  function guessDevice(vol: Volume): string {
+    if (vol.device_name) return vol.device_name;
+    if (vol.mount_point === "/") return "/dev/disk0";
+    return vol.mount_point;
+  }
 
   let {
     volume,

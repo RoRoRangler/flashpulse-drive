@@ -5,16 +5,76 @@ use regex::Regex;
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 
-static BSD_DEVICE_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"\A/dev/disk[0-9]+(?:s[0-9]+)?\z").expect("valid BSD device regex"));
-
-static BSD_PARTITION_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"\A/dev/disk[0-9]+s[0-9]+\z").expect("valid BSD partition regex"));
-
 static TM_SNAPSHOT_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"\A(?:com\.apple\.TimeMachine\.)?\d{4}-\d{2}-\d{2}-\d{6}(?:\.local)?\z")
         .expect("valid Time Machine snapshot regex")
 });
+
+/// Zero-allocation byte-scanner for BSD whole disks & partitions: `\A/dev/disk[0-9]+(?:s[0-9]+)?\z`.
+pub fn check_bsd_device_bytes(bytes: &[u8]) -> bool {
+    let prefix = b"/dev/disk";
+    if !bytes.starts_with(prefix) {
+        return false;
+    }
+    let mut i = prefix.len();
+    let disk_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == disk_start {
+        return false;
+    }
+    if i == bytes.len() {
+        return true;
+    }
+    if bytes[i] != b's' {
+        return false;
+    }
+    i += 1;
+    let slice_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    i > slice_start && i == bytes.len()
+}
+
+/// Zero-allocation byte-scanner for non-disk0 BSD partitions: `\A/dev/disk[0-9]+s[0-9]+\z`
+/// where the disk index contains at least one non-`'0'` digit (rejecting `disk0`, `disk00`, etc.).
+pub fn check_bsd_partition_bytes(bytes: &[u8]) -> bool {
+    let prefix = b"/dev/disk";
+    if !bytes.starts_with(prefix) {
+        return false;
+    }
+    let mut i = prefix.len();
+    let disk_start = i;
+    let mut all_zero = true;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        if bytes[i] != b'0' {
+            all_zero = false;
+        }
+        i += 1;
+    }
+    if i == disk_start || all_zero {
+        return false;
+    }
+    if i >= bytes.len() || bytes[i] != b's' {
+        return false;
+    }
+    i += 1;
+    let slice_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    i > slice_start && i == bytes.len()
+}
+
+#[inline]
+fn is_bsd_partition_syntax_only(bytes: &[u8]) -> bool {
+    check_bsd_device_bytes(bytes)
+        && bytes
+            .get(b"/dev/disk".len()..)
+            .is_some_and(|r| r.contains(&b's'))
+}
 
 /// Validate that a device node strictly matches `\A/dev/disk[0-9]+(?:s[0-9]+)?\z`.
 pub fn validate_bsd_device(dev: &str) -> Result<String, String> {
@@ -22,7 +82,7 @@ pub fn validate_bsd_device(dev: &str) -> Result<String, String> {
         return Err("Device identifier cannot be empty".to_string());
     }
 
-    if !BSD_DEVICE_RE.is_match(dev) {
+    if !check_bsd_device_bytes(dev.as_bytes()) {
         return Err(format!(
             "Security Violation: '{}' does not match strict BSD device pattern ^/dev/disk[0-9]+(s[0-9]+)?$",
             dev
@@ -40,23 +100,19 @@ pub fn validate_bsd_partition(dev: &str) -> Result<String, String> {
         return Err("Device partition identifier cannot be empty".to_string());
     }
 
-    if !BSD_PARTITION_RE.is_match(dev) {
+    let bytes = dev.as_bytes();
+    if !is_bsd_partition_syntax_only(bytes) {
         return Err(format!(
             "Security Violation: '{}' does not match strict BSD partition pattern ^/dev/disk[0-9]+s[0-9]+$",
             dev
         ));
     }
 
-    if let Some(rest) = dev.strip_prefix("/dev/disk") {
-        if let Some(s_pos) = rest.find('s') {
-            let disk_num = &rest[..s_pos];
-            if disk_num.bytes().all(|b| b == b'0') {
-                return Err(format!(
-                    "Security Violation: Partition '{}' targets primary internal boot disk0",
-                    dev
-                ));
-            }
-        }
+    if !check_bsd_partition_bytes(bytes) {
+        return Err(format!(
+            "Security Violation: Partition '{}' targets primary internal boot disk0",
+            dev
+        ));
     }
 
     Ok(dev.to_string())
@@ -373,6 +429,38 @@ mod kani_proofs {
         assert!((1..=11).contains(&len));
         for &b in &buf[..len] {
             assert!(matches!(b, b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-'));
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(18)]
+    fn proof_validate_bsd_partition_byte_scanner() {
+        // 1. Arbitrary 8-byte inputs lacking `/dev/disk` prefix must always fail.
+        let raw: [u8; 8] = kani::any();
+        assert!(!check_bsd_partition_bytes(&raw));
+
+        // 2. `/dev/disk` + up to 5 symbolic bytes (covers disk0, disk00s1, disk4s1, `;`, `..`, `\0`).
+        let mut buf = [0u8; 14];
+        buf[..9].copy_from_slice(b"/dev/disk");
+        buf[9] = kani::any();
+        buf[10] = kani::any();
+        buf[11] = kani::any();
+        buf[12] = kani::any();
+        buf[13] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len >= 9 && len <= 14);
+        let slice = &buf[..len];
+
+        if check_bsd_partition_bytes(slice) {
+            let suffix = &slice[9..];
+            let s_pos = suffix.iter().position(|&b| b == b's').unwrap();
+            let disk_digits = &suffix[..s_pos];
+            let part_digits = &suffix[s_pos + 1..];
+            assert!(!disk_digits.is_empty());
+            assert!(!part_digits.is_empty());
+            assert!(disk_digits.iter().any(|&b| b != b'0'));
+            assert!(disk_digits.iter().all(|b| b.is_ascii_digit()));
+            assert!(part_digits.iter().all(|b| b.is_ascii_digit()));
         }
     }
 }

@@ -9,16 +9,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ## [v2026.12.1] - 2026-12-10
 
 ### Added
-- **Expanded Formal Verification Core (`crates/flashpulse-core`, 8 → 17 `#[kani::proof]` Harnesses)**:
-  - Added `path_guard.rs` (3 Kani proofs + `proptest`): atomizes zero-alloc raw/canonical deletion guards (17 protected roots, 14 prefixes, top-level `$HOME`, case-insensitive `Keychains`), recovery destination guards, and flat recovery filename sanitization.
-  - Added `approval_fsm.rs` (3 Kani proofs + `proptest`): atomizes single-use 60s TTL approval tokens (`consume_approval_core`), 3× revalidation `guarded_format` ordering via `FormatRunner`, and bounds-safe `sample_block_index`.
-  - Added `telemetry_math.rs` (3 Kani proofs + `proptest`): atomizes SMART composite health scoring (`0..=100`), factory dielectric bounds, thermal delta saturation, and `NaN`/`±Inf`-sanitized Arrhenius retention modeling.
+- **Expanded Formal Verification Core (`crates/flashpulse-core`, 9 Pure-Rust Modules & 17 Fast `#[kani::proof]` Harnesses)**:
+  - Added `path_guard.rs` (3 constant-folded Kani proofs + `proptest`): atomizes zero-alloc raw/canonical deletion guards (17 protected roots, 14 prefixes, top-level `$HOME`, case-insensitive `Keychains`), recovery destination guards, and flat recovery filename sanitization.
+  - Added `approval_fsm.rs` (3 Kani proofs + `proptest`): unifies production & Kani on a single generic `consume_approval_generic` single-use 60s TTL FSM (zero model-vs.-production drift), `FormatRunner` 3× revalidation ordering (`guarded_format`), and bounds-safe `sample_block_index`.
+  - Replaced `regex::Regex` in `validation.rs` BSD device/partition guards with zero-alloc byte scanners (`check_bsd_device_bytes`, `check_bsd_partition_bytes`) and added a Kani proof covering the exact production partition guard.
+  - Added `privacy.rs` (1 Kani proof + `proptest`): atomizes BYOK volume label redaction, recursive JSON credential stripping, and masked API key preview slicing.
+  - Moved `DetectedSignature` & `detect_signature_from_bytes` (25+ binary container/RAW signatures) into `carving.rs` under Miri & `proptest` fuzzing.
+  - Added `telemetry_math.rs` (1 Kani proof + 4 `proptest` suites): atomizes SMART composite health scoring (`0..=100`), factory dielectric bounds, thermal delta saturation, and `NaN`/`±Inf`-sanitized Arrhenius retention modeling.
 - **First-Principles Formal Methods Playbook & Reusable Starter Kit (`docs/`)**:
-  - Added [`docs/formal-methods-guide.md`](docs/formal-methods-guide.md) explaining the 6-Rung Verification Ladder, how `Kani` (CBMC) and `Miri` work, real bugs caught during formalization, and Kani SAT-blowup avoidance rules.
-  - Added [`docs/atomic-architecture-blueprint.md`](docs/atomic-architecture-blueprint.md) detailing Pure Core / Imperative Shell architecture, zero-alloc verdict cores, OS trait seams, and fail-closed security guardrails.
+  - Added [`docs/formal-methods-guide.md`](docs/formal-methods-guide.md) explaining the 6-Rung Verification Ladder, how `Kani` (CBMC) and `Miri` work, real bugs caught during formalization, and Kani SAT-blowup avoidance lessons (including a real CI timeout postmortem).
+  - Added [`docs/atomic-architecture-blueprint.md`](docs/atomic-architecture-blueprint.md) detailing our Atomization Rubric & Anti-Ravioli Stopping Criteria, generic monomorphization for zero model drift, OS trait seams, and fail-closed security guardrails.
   - Added [`docs/templates/`](docs/templates/README.md) with copy-pasteable Rust pure-core, GitHub Actions formal CI, local verifier script, and pre-release security checklist templates.
 
-### Fixed
+### Fixed & Refactored
+- Folded 5 single-caller micro-helper files (`6–17` LOC each) back into their parent Svelte components to eliminate UI ravioli indirection.
 - Eliminated `i64 -> i32` truncation/overflow risk in `calculate_health_score` using `saturating_mul` in `i64` space.
 - Eliminated potential remainder-by-zero panic in sweep probe offset indexing (`sample_block_index`).
 - Sanitized non-finite (`NaN`/`±Inf`) temperatures and `rated_pe == 0` boundaries in `compute_arrhenius_metrics`.
