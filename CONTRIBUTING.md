@@ -39,7 +39,7 @@ FlashPulse Drive enforces strict quality gates across both frontend and Rust bac
    - Format: `cargo fmt --all -- --check`
    - Lint: `cargo clippy --workspace --all-targets -- -D warnings`
    - Test: `cargo test --workspace`
-   - Formal Verification: `proptest` property suites, `cargo +nightly miri test -p flashpulse-core`, and `cargo kani -p flashpulse-core` (**17 `#[kani::proof]` harnesses**).
+   - Formal Verification: `proptest` property suites, `cargo +nightly miri test -p flashpulse-core`, and `cargo kani -p flashpulse-core` (**18 `#[kani::proof]` harnesses**).
    - One-Command Gate: `./scripts/verify-all.sh` (runs all checks above plus static security & PII hygiene checks).
 
 > New to formal verification or Pure Core / Imperative Shell atomization? Read **[`docs/formal-methods-guide.md`](docs/formal-methods-guide.md)**, **[`docs/atomic-architecture-blueprint.md`](docs/atomic-architecture-blueprint.md)**, and **[`docs/templates/`](docs/templates/README.md)** before adding new safety invariants.

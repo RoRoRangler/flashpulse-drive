@@ -9,8 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ## [v2026.12.1] - 2026-12-10
 
 ### Added
-- **Expanded Formal Verification Core (`crates/flashpulse-core`, 9 Pure-Rust Modules & 17 Fast `#[kani::proof]` Harnesses)**:
-  - Added `path_guard.rs` (3 constant-folded Kani proofs + `proptest`): atomizes zero-alloc raw/canonical deletion guards (17 protected roots, 14 prefixes, top-level `$HOME`, case-insensitive `Keychains`), recovery destination guards, and flat recovery filename sanitization.
+- **Expanded Formal Verification Core (`crates/flashpulse-core`, 9 Pure-Rust Modules & 18 Fast `#[kani::proof]` Harnesses)**:
+  - Added `path_guard.rs` (4 single-buffer Kani proofs + `proptest`): atomizes zero-alloc raw/canonical deletion guards (17 protected roots, 14 prefixes, top-level `$HOME`, case-insensitive `Keychains`), recovery destination guards, and flat recovery filename sanitization.
   - Added `approval_fsm.rs` (3 Kani proofs + `proptest`): unifies production & Kani on a single generic `consume_approval_generic` single-use 60s TTL FSM (zero model-vs.-production drift), `FormatRunner` 3× revalidation ordering (`guarded_format`), and bounds-safe `sample_block_index`.
   - Replaced `regex::Regex` in `validation.rs` BSD device/partition guards with zero-alloc byte scanners (`check_bsd_device_bytes`, `check_bsd_partition_bytes`) and added a Kani proof covering the exact production partition guard.
   - Added `privacy.rs` (1 Kani proof + `proptest`): atomizes BYOK volume label redaction, recursive JSON credential stripping, and masked API key preview slicing.
