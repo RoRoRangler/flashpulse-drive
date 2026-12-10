@@ -4,7 +4,7 @@
 
 use crate::types::{SecurityAuditReport, SecurityCheckItem};
 use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[derive(serde::Serialize)]
@@ -58,159 +58,27 @@ pub fn is_sandbox_volume(path: &str) -> bool {
         .is_some_and(|dir| dir == Path::new(path))
 }
 
-/// Critical macOS system roots that must NEVER be deleted, modified, or targeted
-const PROTECTED_SYSTEM_ROOTS: &[&str] = &[
-    "/",
-    "/System",
-    "/Library",
-    "/Applications",
-    "/usr",
-    "/bin",
-    "/sbin",
-    "/etc",
-    "/var",
-    "/private",
-    "/dev",
-    "/Volumes",
-    "/Users",
-    "/Network",
-    "/cores",
-    "/opt",
-    "/tmp",
-];
-
-/// System root prefixes where BOTH the directory and anything inside it are forbidden for deletion
-const FORBIDDEN_DELETION_PREFIXES: &[&str] = &[
-    "/System",
-    "/Library",
-    "/usr",
-    "/bin",
-    "/sbin",
-    "/etc",
-    "/var",
-    "/private",
-    "/Applications",
-    "/dev",
-    "/Network",
-    "/cores",
-    "/opt",
-    "/tmp",
-];
-
-/// Protected direct top-level directories inside a user's home folder
-const PROTECTED_HOME_SUBDIRS: &[&str] = &["Library", "Desktop", "Documents", "Downloads"];
-
 /// Validate that a path is safe for deletion / trashing.
-/// Rejects root, system directories, traversal (`..`), user home directory root,
-/// direct top-level home folders, Keychains, and null bytes.
+/// Enforces raw lexical checks before touching disk, then resolves the entry
+/// without following a leaf symlink and validates against `flashpulse_core::path_guard`.
 pub fn validate_safe_path_for_deletion(raw_path: &str) -> Result<PathBuf, String> {
-    if raw_path.is_empty() {
-        return Err("Path cannot be empty".to_string());
-    }
-
-    if raw_path.contains('\0') {
-        return Err("Security Violation: Path contains null bytes".to_string());
-    }
+    flashpulse_core::path_guard::validate_raw_deletion_path(raw_path)?;
 
     let path = Path::new(raw_path);
-    if !path.is_absolute() {
-        return Err("Security Violation: Deletion path must be absolute".to_string());
-    }
-
-    if path.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(
-            "Security Violation: Parent directory traversal ('..') is forbidden".to_string(),
-        );
-    }
-
     let canonical = deletion_entry(path)?;
+    let canonical_str = canonical.to_string_lossy();
+    let home_canonical = std::env::var("HOME").ok().map(|home| {
+        std::fs::canonicalize(&home)
+            .unwrap_or_else(|_| PathBuf::from(&home))
+            .to_string_lossy()
+            .into_owned()
+    });
 
-    let canonical_str = canonical.to_string_lossy().to_string();
-
-    // Reject exact system roots
-    for &protected in PROTECTED_SYSTEM_ROOTS {
-        if canonical == Path::new(protected) {
-            return Err(format!(
-                "Security Shield Blocked: Attempt to delete protected system root '{}'",
-                protected
-            ));
-        }
-    }
-
-    // Reject any path equal to OR inside protected system directories
-    for &prefix in FORBIDDEN_DELETION_PREFIXES {
-        if canonical.starts_with(prefix) {
-            return Err(format!(
-                "Security Shield Blocked: Path '{}' is inside protected system directory '{}'",
-                canonical_str, prefix
-            ));
-        }
-    }
-
-    // Require path to reside under /Users/<user>/... or /Volumes/<vol>/... with depth >= 4
-    // (Component 0 = '/', Component 1 = 'Users'|'Volumes', Component 2 = <user>|<vol>, Component 3 = item)
-    if !canonical.starts_with("/Users") && !canonical.starts_with("/Volumes") {
-        return Err(format!(
-            "Security Shield Blocked: Deletion only permitted under /Users/<user>/... or /Volumes/<vol>/... (got '{}')",
-            canonical_str
-        ));
-    }
-
-    let components: Vec<Component<'_>> = canonical.components().collect();
-    if components.len() < 4 {
-        return Err(format!(
-            "Security Shield Blocked: Path '{}' is too close to root or volume/home boundary",
-            canonical_str
-        ));
-    }
-
-    // Protect $HOME itself and direct top-level $HOME/{Library,Desktop,Documents,Downloads}
-    if let Ok(home) = std::env::var("HOME") {
-        let home_canonical = std::fs::canonicalize(&home).unwrap_or_else(|_| PathBuf::from(&home));
-        if canonical == home_canonical {
-            return Err(
-                "Security Shield Blocked: Cannot delete entire user home directory".to_string(),
-            );
-        }
-        for subdir in PROTECTED_HOME_SUBDIRS {
-            if canonical == home_canonical.join(subdir) {
-                return Err(format!(
-                    "Security Shield Blocked: Cannot delete top-level user directory '{}'",
-                    canonical_str
-                ));
-            }
-        }
-    }
-
-    // Also protect any /Users/<user>/{Library,Desktop,Documents,Downloads} directory itself
-    // and /Users/<user>/Library/Keychains (and anything inside it)
-    if let [Component::RootDir, Component::Normal(top), Component::Normal(_user), Component::Normal(sub), rest @ ..] =
-        components.as_slice()
-    {
-        if *top == "Users" {
-            let sub_str = sub.to_string_lossy();
-            if rest.is_empty()
-                && PROTECTED_HOME_SUBDIRS
-                    .iter()
-                    .any(|name| sub_str.eq_ignore_ascii_case(name))
-            {
-                return Err(format!(
-                    "Security Shield Blocked: Cannot delete top-level user directory '{}'",
-                    canonical_str
-                ));
-            }
-            if sub_str.eq_ignore_ascii_case("Library") {
-                if let Some(Component::Normal(lib_child)) = rest.first() {
-                    if lib_child.eq_ignore_ascii_case("Keychains") {
-                        return Err(format!(
-                            "Security Shield Blocked: Access to user Keychains '{}' is forbidden",
-                            canonical_str
-                        ));
-                    }
-                }
-            }
-        }
-    }
+    flashpulse_core::path_guard::validate_deletion_path_policy(
+        raw_path,
+        &canonical_str,
+        home_canonical.as_deref(),
+    )?;
 
     Ok(canonical)
 }
@@ -322,7 +190,7 @@ pub fn run_security_audit() -> SecurityAuditReport {
         details: if deletion_guard_ok {
             format!(
                 "Verified: {} protected roots, '..' traversal, and Keychains paths blocked by validate_safe_path_for_deletion.",
-                PROTECTED_SYSTEM_ROOTS.len()
+                flashpulse_core::path_guard::PROTECTED_SYSTEM_ROOTS.len()
             )
         } else {
             "FAILED: One or more adversarial deletion path probes bypassed validate_safe_path_for_deletion.".to_string()

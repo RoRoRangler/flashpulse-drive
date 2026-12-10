@@ -6,8 +6,11 @@
 //! and Kani (`cargo kani`) can execute deterministically on both macOS and Linux.
 
 pub mod aligned_buffer;
+pub mod approval_fsm;
 pub mod carving;
 pub mod os_traits;
+pub mod path_guard;
+pub mod telemetry_math;
 pub mod validation;
 pub mod worker_fsm;
 

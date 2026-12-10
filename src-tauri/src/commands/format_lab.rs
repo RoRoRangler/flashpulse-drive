@@ -75,12 +75,10 @@ pub fn validate_removable_drive_for_format(
     Ok(validated.device_node)
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct MediaIdentity {
-    device: String,
-    size: u64,
-    media_uuid: Option<String>,
-}
+use flashpulse_core::approval_fsm::{
+    consume_approval_ticket, guarded_format, sample_block_index, ApprovalTicket, FormatRunner,
+    MediaIdentity,
+};
 
 fn media_identity(device: &str) -> Result<MediaIdentity, String> {
     let device = crate::security::validate_bsd_partition(device)?;
@@ -163,16 +161,23 @@ fn consume_approval(
     scope: serde_json::Value,
     identity: impl FnOnce() -> Result<MediaIdentity, String>,
 ) -> Result<MediaIdentity, String> {
-    let approval = slot.take().ok_or("Confirmation required")?;
-    if approval.token != token
-        || approval.operation != operation
-        || approval.scope != scope
-        || approval.issued.elapsed().as_secs() >= 60
-        || approval.media != identity()?
-    {
-        return Err("Approval expired or target or scope changed".into());
-    }
-    Ok(approval.media)
+    let elapsed_secs = slot
+        .as_ref()
+        .map_or(0, |approval| approval.issued.elapsed().as_secs());
+    let mut ticket_slot = slot.take().map(|approval| ApprovalTicket {
+        token: approval.token,
+        operation: approval.operation,
+        scope: approval.scope,
+        media: approval.media,
+    });
+    consume_approval_ticket(
+        &mut ticket_slot,
+        token,
+        operation,
+        &scope,
+        elapsed_secs,
+        identity,
+    )
 }
 
 fn unmount_device(device_node: &str) -> Result<(), String> {
@@ -189,22 +194,6 @@ fn unmount_device(device_node: &str) -> Result<(), String> {
         ));
     }
     Ok(())
-}
-
-trait FormatRunner {
-    fn revalidate(&self) -> Result<(), String>;
-    fn authorize(&self, args: &[&str]) -> Result<(), String>;
-    fn unmount(&self) -> Result<(), String>;
-    fn write(&self, args: &[&str]) -> Result<(), String>;
-}
-
-fn guarded_format(runner: &impl FormatRunner, args: &[&str]) -> Result<(), String> {
-    runner.revalidate()?;
-    runner.authorize(args)?;
-    runner.revalidate()?;
-    runner.unmount()?;
-    runner.revalidate()?;
-    runner.write(args)
 }
 
 struct SystemFormat<'a> {
@@ -468,7 +457,7 @@ fn mount_device_silent(device_node: &str) -> Result<String, String> {
 }
 
 fn block_index(sample: u64, blocks: u64) -> u64 {
-    sample % blocks
+    sample_block_index(sample, blocks).unwrap_or(0)
 }
 
 #[test]

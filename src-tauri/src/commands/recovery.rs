@@ -1110,42 +1110,10 @@ pub async fn scan_recoverable_files(mount_point: String) -> Result<RecoveryScanR
     .map_err(|e| e.to_string())?
 }
 
-const FORBIDDEN_RECOVERY_DEST_PREFIXES: &[&str] = &[
-    "/System",
-    "/Library",
-    "/usr",
-    "/bin",
-    "/sbin",
-    "/etc",
-    "/var",
-    "/private",
-    "/Applications",
-    "/dev",
-    "/Network",
-    "/cores",
-    "/opt",
-    "/tmp",
-];
-
 const MAX_WAV_SALVAGE_BYTES: u64 = 512 * 1024 * 1024; // 512 MB cap
 
 fn check_dest_not_forbidden(path: &Path) -> Result<(), String> {
-    if path == Path::new("/") || path == Path::new("/Users") || path == Path::new("/Volumes") {
-        return Err(format!(
-            "Security Violation: Recovery destination '{}' cannot be a system root or top-level container.",
-            path.display()
-        ));
-    }
-    for &prefix in FORBIDDEN_RECOVERY_DEST_PREFIXES {
-        if path.starts_with(prefix) {
-            return Err(format!(
-                "Security Violation: Recovery destination '{}' cannot reside in protected system directory '{}'.",
-                path.display(),
-                prefix
-            ));
-        }
-    }
-    Ok(())
+    flashpulse_core::path_guard::validate_recovery_dest_policy(&path.to_string_lossy())
 }
 
 /// Validate destination directory before creating any directories, canonicalizing existing ancestors,
@@ -1244,40 +1212,9 @@ fn validate_cross_volume_source(
     Ok(src_meta)
 }
 
-/// Strictly sanitize target output filename using `Path::file_name()`, rejecting `.`, `..`, empty, or NUL.
+/// Strictly sanitize target output filename via `flashpulse_core::path_guard`.
 fn sanitize_target_file_name(raw_name: &str) -> Result<String, String> {
-    if raw_name.contains('\0') {
-        return Err("Target filename contains null byte".to_string());
-    }
-    let trimmed = raw_name.trim();
-    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
-        return Err(format!("Invalid target filename '{}'", raw_name));
-    }
-    if trimmed.contains('/') || trimmed.contains('\\') {
-        // Extract pure file_name component only if user-provided path-like label was passed, or reject traversal
-        let extracted = Path::new(trimmed)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .trim();
-        if extracted.is_empty()
-            || extracted == "."
-            || extracted == ".."
-            || extracted.contains('/')
-            || extracted.contains('\\')
-        {
-            return Err(format!("Invalid target filename '{}'", raw_name));
-        }
-        return Ok(extracted.to_string());
-    }
-    let file_name = Path::new(trimmed)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .ok_or_else(|| format!("Invalid target filename '{}'", raw_name))?;
-    if file_name.is_empty() || file_name == "." || file_name == ".." {
-        return Err(format!("Invalid target filename '{}'", raw_name));
-    }
-    Ok(file_name.to_string())
+    flashpulse_core::path_guard::sanitize_recovery_filename(raw_name)
 }
 
 /// Atomically create a unique output file with `create_new(true)` and `O_NOFOLLOW` (no TOCTOU race).

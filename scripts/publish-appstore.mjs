@@ -6,7 +6,7 @@ import { createHash, sign } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 
 const bundle = 'app.flashpulse.drive';
-const version = '2026.12.0';
+const version = '2026.12.1';
 const trust = 'https://rororangler.github.io/flashpulse-drive/trust/';
 const origin = 'https://api.appstoreconnect.apple.com';
 class ReleaseError extends Error {}

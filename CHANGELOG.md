@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## [v2026.12.1] - 2026-12-10
+
+### Added
+- **Expanded Formal Verification Core (`crates/flashpulse-core`, 8 → 17 `#[kani::proof]` Harnesses)**:
+  - Added `path_guard.rs` (3 Kani proofs + `proptest`): atomizes zero-alloc raw/canonical deletion guards (17 protected roots, 14 prefixes, top-level `$HOME`, case-insensitive `Keychains`), recovery destination guards, and flat recovery filename sanitization.
+  - Added `approval_fsm.rs` (3 Kani proofs + `proptest`): atomizes single-use 60s TTL approval tokens (`consume_approval_core`), 3× revalidation `guarded_format` ordering via `FormatRunner`, and bounds-safe `sample_block_index`.
+  - Added `telemetry_math.rs` (3 Kani proofs + `proptest`): atomizes SMART composite health scoring (`0..=100`), factory dielectric bounds, thermal delta saturation, and `NaN`/`±Inf`-sanitized Arrhenius retention modeling.
+- **First-Principles Formal Methods Playbook & Reusable Starter Kit (`docs/`)**:
+  - Added [`docs/formal-methods-guide.md`](docs/formal-methods-guide.md) explaining the 6-Rung Verification Ladder, how `Kani` (CBMC) and `Miri` work, real bugs caught during formalization, and Kani SAT-blowup avoidance rules.
+  - Added [`docs/atomic-architecture-blueprint.md`](docs/atomic-architecture-blueprint.md) detailing Pure Core / Imperative Shell architecture, zero-alloc verdict cores, OS trait seams, and fail-closed security guardrails.
+  - Added [`docs/templates/`](docs/templates/README.md) with copy-pasteable Rust pure-core, GitHub Actions formal CI, local verifier script, and pre-release security checklist templates.
+
+### Fixed
+- Eliminated `i64 -> i32` truncation/overflow risk in `calculate_health_score` using `saturating_mul` in `i64` space.
+- Eliminated potential remainder-by-zero panic in sweep probe offset indexing (`sample_block_index`).
+- Sanitized non-finite (`NaN`/`±Inf`) temperatures and `rated_pe == 0` boundaries in `compute_arrhenius_metrics`.
+- Synced exact test, Miri, and Kani harness counts across `README.md`, `ARCHITECTURE.md`, `SECURITY.md`, and `CONTRIBUTING.md`.
+
+---
+
 ## [v2026.12.0] - 2026-12-02
 
 ### Added

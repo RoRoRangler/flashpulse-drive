@@ -13,9 +13,9 @@ By participating in this project, you agree to abide by our [CODE_OF_CONDUCT.md]
 ## Getting Started
 
 1. **Prerequisites**:
-   - macOS 14+ (Sonoma or Sequoia recommended for full APFS / IOKit telemetry support).
-   - Node.js 20+ & npm.
-   - Rust stable (1.75+) + nightly (for Miri checks).
+   - macOS 13+ (Sonoma or Sequoia recommended for full APFS / IOKit telemetry support).
+   - Node.js 22+ & npm.
+   - Rust 1.100.1+ (with nightly for Miri and `kani-verifier` for optional local bounded model checking).
    - Tauri v2 CLI requirements.
 
 2. **Clone & Setup**:
@@ -36,10 +36,13 @@ By participating in this project, you agree to abide by our [CODE_OF_CONDUCT.md]
 FlashPulse Drive enforces strict quality gates across both frontend and Rust backend:
 
 1. **Rust Core (`crates/flashpulse-core`)**:
-   - Format: `cargo fmt --check`
-   - Lint: `cargo clippy --workspace -- -D warnings`
+   - Format: `cargo fmt --all -- --check`
+   - Lint: `cargo clippy --workspace --all-targets -- -D warnings`
    - Test: `cargo test --workspace`
-   - Formal Verification: `proptest` property suites and `cargo +nightly miri test -p flashpulse-core`.
+   - Formal Verification: `proptest` property suites, `cargo +nightly miri test -p flashpulse-core`, and `cargo kani -p flashpulse-core` (**17 `#[kani::proof]` harnesses**).
+   - One-Command Gate: `./scripts/verify-all.sh` (runs all checks above plus static security & PII hygiene checks).
+
+> New to formal verification or Pure Core / Imperative Shell atomization? Read **[`docs/formal-methods-guide.md`](docs/formal-methods-guide.md)**, **[`docs/atomic-architecture-blueprint.md`](docs/atomic-architecture-blueprint.md)**, and **[`docs/templates/`](docs/templates/README.md)** before adding new safety invariants.
 
 2. **Frontend (`src/` & Svelte 5)**:
    - Type Check: `npm run check` (svelte-check)

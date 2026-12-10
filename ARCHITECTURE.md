@@ -26,6 +26,9 @@ flowchart TD
         AlignedBuf["aligned_buffer.rs\n(4096-byte Direct-I/O Buffer)"]
         Carver["carving.rs\n(CRC7, EXIF, JPEG Carving, Patterns)"]
         WorkerFSM["worker_fsm.rs\n(WorkerCoordinator & ThermalAction)"]
+        PathGuard["path_guard.rs\n(Deletion, Home, Keychain & Recovery Guards)"]
+        ApprovalFSM["approval_fsm.rs\n(Single-Use Format Token & guarded_format)"]
+        TelemetryMath["telemetry_math.rs\n(Health Score, Arrhenius & Thermal Math)"]
     end
 
     SvelteUI --> TabBoundary
@@ -36,6 +39,9 @@ flowchart TD
     TauriCmd --> AlignedBuf
     TauriCmd --> Carver
     TauriCmd --> WorkerFSM
+    TauriCmd --> PathGuard
+    TauriCmd --> ApprovalFSM
+    TauriCmd --> TelemetryMath
     DiskRunner --> IOKit
     TauriCmd --> Keychain
 ```
@@ -46,12 +52,17 @@ flowchart TD
 
 ### 1. `crates/flashpulse-core` (Pure-Rust Core & Single Source of Truth)
 - **Zero GUI or Tauri Dependencies**: Compiles and runs deterministically on both macOS and Linux (`ubuntu-latest` in CI).
-- **Modules**:
+- **Modules (8 Pure-Rust Modules)**:
   - `validation.rs`: Regex/lexical device validators, SSRF-hardened HTTPS endpoint validation, API key header/config injection guards, Time Machine snapshot validation, ExFAT label sanitization, cluster size bounds, and APFS backing-store plist extraction.
   - `os_traits.rs`: `DiskCommandRunner` trait, `SystemDiskCommandRunner` (macOS `diskutil info -plist`), and `validate_removable_drive_with_runner` removable-drive safety firewall.
   - `aligned_buffer.rs`: 4096-byte page-aligned `AlignedBuffer` for zero-copy Direct-I/O (`F_NOCACHE` / `O_DIRECT`) with strict provenance under Miri (`PageAlignedMarker` for `size == 0`) and matching `Layout` deallocation.
   - `carving.rs`: SD CRC7 (`<= 0x7F`), deterministic flash verification payload generators/verifiers, panic-free `&[u8]` EXIF parsing, and embedded JPEG carving.
   - `worker_fsm.rs`: `WorkerCoordinator` single-writer monotonic run-ID + cancellation FSM and `evaluate_thermal_action` monotonic thermal throttle/abort logic.
+  - `path_guard.rs`: Zero-alloc deletion, recovery-destination, and flat recovery-filename safety firewall (17 protected roots, 14 prefixes, top-level `$HOME` dirs, case-insensitive `Keychains` guard).
+  - `approval_fsm.rs`: Single-use 60s TTL approval token (`consume_approval_core`), `FormatRunner` 3× revalidation protocol (`guarded_format`), and bounds-safe `sample_block_index`.
+  - `telemetry_math.rs`: Overflow-safe SMART composite health scoring (`0..=100`), factory dielectric fatigue bounds, saturating thermal estimation, and `NaN`/`±Inf`-sanitized Arrhenius retention math.
+
+> **Educational Playbook:** See [First-Principles Formal Methods Guide](docs/formal-methods-guide.md), [Atomic Architecture Blueprint](docs/atomic-architecture-blueprint.md), and the reusable starter kit in [`docs/templates/`](docs/templates/README.md).
 
 ### 2. `src-tauri/` (Tauri v2 IPC & macOS Native Adapters)
 - **Thin Audited Bridge**: Calls directly into `flashpulse_core` so security and integrity checks cannot drift between tests and production binaries.
@@ -69,14 +80,15 @@ Every safety-critical primitive in `src-tauri/` delegates directly to a verified
 
 | `src-tauri/` Module | Proven `crates/flashpulse-core` Symbol(s) | Invariant Enforced | Verification Coverage |
 | :--- | :--- | :--- | :--- |
-| `src-tauri/src/security.rs` | `validation::{validate_bsd_device, validate_bsd_partition}` | Strict `/dev/disk[0-9]+(s[0-9]+)?` / partition pattern; blocks `disk0`, `disk0*` (including leading-zero variants), traversal, and shell metacharacters | `2 #[cfg(kani)]` proofs, `proptest`, unit tests |
+| `src-tauri/src/security.rs` | `validation::{validate_bsd_device, validate_bsd_partition}`, `path_guard::{check_raw_deletion_bytes, validate_deletion_path_policy}` | Strict `/dev/disk[0-9]+(s[0-9]+)?` / partition pattern (`disk0*` blocked); 17 protected roots, 14 prefixes, top-level `$HOME`, and `Keychains` blocked | `3 #[cfg(kani)]` proofs (`path_guard`), `proptest`, unit tests |
+| `src-tauri/src/commands/recovery.rs` | `carving::carve_embedded_jpeg`, `path_guard::{validate_recovery_dest_policy, sanitize_recovery_filename}` | Panic-free `&[u8]` byte-slice carving (`0xFF 0xD8..0xFF 0xD9`); system recovery destinations blocked; output filenames strictly flat | `3 #[cfg(kani)]` proofs (`carving`), `1 #[cfg(kani)]` (`path_guard`), `proptest`, CI `Miri` |
+| `src-tauri/src/commands/format_lab.rs` | `approval_fsm::{consume_approval_ticket, guarded_format, sample_block_index, FormatRunner, MediaIdentity}`, `os_traits::{DiskCommandRunner, validate_removable_drive_with_runner}`, `validation::{extract_apfs_backing_whole_disks_from_dict, sanitize_volume_label, validate_cluster_size_kb}` | Single-use 60s TTL approval token; 3× revalidation before write; panic-free block sampling; blocks boot/root APFS physical stores; clamps ExFAT labels & cluster sizes | `5 #[cfg(kani)]` proofs (`approval_fsm`: 3, `validation`: 2), `7 MockDiskRunner` fault-injection tests, `proptest`, unit tests |
 | `src-tauri/src/jev.rs` | `validation::{validate_api_key, validate_https_endpoint}` | Rejects CR/LF/NUL/quote header & `curl -K` config injections; enforces `https://` and blocks localhost/private/link-local SSRF IPs | `proptest` (arbitrary input & SSRF prefix fuzzing), unit tests |
 | `src-tauri/src/hygiene.rs` | `validation::validate_tm_snapshot_name` | Enforces strict Time Machine snapshot timestamp grammar before invoking `tmutil` | Unit tests |
 | `src-tauri/src/commands/util.rs` | `aligned_buffer::AlignedBuffer` | Base pointer always 4096-byte aligned; `size == 0` uses aligned `NonNull::dangling()` without allocator UB; safe cross-thread `Drop` | `2 #[cfg(kani)]` proofs, `proptest`, CI `Miri` |
-| `src-tauri/src/commands/recovery.rs` | `carving::carve_embedded_jpeg` | Panic-free `&[u8]` byte-slice carving; returned slice always starts with `0xFF 0xD8` and ends with `0xFF 0xD9` | `2 #[cfg(kani)]` proofs, `proptest`, CI `Miri` |
-| `src-tauri/src/commands/sd_card.rs` | `carving::compute_crc7` | Panic-free SD Specification 7-bit CRC strictly `<= 0x7F` | `proptest`, unit tests |
-| `src-tauri/src/commands/stress_test.rs` | `worker_fsm::{WorkerCoordinator, evaluate_thermal_action, ThermalAction}` | Single active writer run; stale workers cannot clobber newer runs; thermal action is monotonic and aborts on non-finite (`NaN`/`Inf`) temperatures | Multithreaded barrier tests (25x interleaving), `proptest`, unit tests |
-| `src-tauri/src/commands/format_lab.rs` *(firewall parity & staged trait seam)* | `os_traits::{DiskCommandRunner, validate_removable_drive_with_runner}`, `validation::{extract_apfs_backing_whole_disks_from_dict, sanitize_volume_label, validate_cluster_size_kb}` | Blocks boot/root APFS backing physical disks & containers; requires `/Volumes/<name>` lexical mount; clamps ExFAT cluster sizes (`16..=4096` KB power-of-two) and labels (`1..=11` ASCII `[A-Z0-9_-]`) | `7 MockDiskRunner` fault-injection tests, `proptest`, unit tests |
+| `src-tauri/src/commands/sd_card.rs` | `carving::compute_crc7`, `telemetry_math::compute_arrhenius_metrics` | Panic-free SD Specification 7-bit CRC (`<= 0x7F`); `NaN`/`±Inf`-sanitized monotonic Arrhenius retention metrics | `proptest`, unit tests |
+| `src-tauri/src/health.rs` | `telemetry_math::{calculate_health_score, calculate_factory_age_and_dielectric_at, estimate_thermal_celsius}` | Overflow-safe `0..=100` composite score (`saturating_mul`); factory calendar bounds; saturating thermal deltas | `3 #[cfg(kani)]` proofs, `proptest`, unit tests |
+| `src-tauri/src/commands/stress_test.rs` | `worker_fsm::{WorkerCoordinator, evaluate_thermal_action, ThermalAction}` | Single active writer run; stale workers cannot clobber newer runs; thermal action is monotonic and aborts on non-finite (`NaN`/`Inf`) temperatures | `1 #[cfg(kani)]` proof, multithreaded barrier tests (25x interleaving), `proptest`, unit tests |
 
 ---
 

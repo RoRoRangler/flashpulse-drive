@@ -1,0 +1,524 @@
+//! Pure, zero-OS-side-effect path traversal, deletion, and recovery safety policies.
+//!
+//! All decision predicates run against string/byte slices in a zero-allocation core
+//! so `#[cfg(kani)]` bounded model checking, `proptest`, and `Miri` can verify them
+//! exhaustively before any filesystem or Trash syscall is issued.
+
+/// Critical macOS system roots that must NEVER be deleted, modified, or targeted.
+pub const PROTECTED_SYSTEM_ROOTS: &[&str] = &[
+    "/",
+    "/System",
+    "/Library",
+    "/Applications",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/etc",
+    "/var",
+    "/private",
+    "/dev",
+    "/Volumes",
+    "/Users",
+    "/Network",
+    "/cores",
+    "/opt",
+    "/tmp",
+];
+
+/// System root prefixes where BOTH the directory and anything inside it are forbidden for deletion.
+pub const FORBIDDEN_DELETION_PREFIXES: &[&str] = &[
+    "/System",
+    "/Library",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/etc",
+    "/var",
+    "/private",
+    "/Applications",
+    "/dev",
+    "/Network",
+    "/cores",
+    "/opt",
+    "/tmp",
+];
+
+/// Protected direct top-level directories inside a user's home folder.
+pub const PROTECTED_HOME_SUBDIRS: &[&str] = &["Library", "Desktop", "Documents", "Downloads"];
+
+/// Forbidden macOS system directory prefixes for forensic recovery output destinations.
+pub const FORBIDDEN_RECOVERY_DEST_PREFIXES: &[&str] = &[
+    "/System",
+    "/Library",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/etc",
+    "/var",
+    "/private",
+    "/Applications",
+    "/dev",
+    "/Network",
+    "/cores",
+    "/opt",
+    "/tmp",
+];
+
+/// Compact, copyable policy violation code produced by the zero-allocation core.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathGuardError {
+    Empty,
+    NullByte,
+    NotAbsolute,
+    ParentTraversal,
+    ProtectedRoot,
+    ForbiddenPrefix,
+    OutsideAllowedHierarchy,
+    TooShallow,
+    UserHomeRoot,
+    ProtectedHomeSubdir,
+    KeychainsForbidden,
+    InvalidFilename,
+}
+
+#[inline]
+fn has_path_prefix_bytes(path: &[u8], prefix: &[u8]) -> bool {
+    path == prefix || (path.starts_with(prefix) && path.get(prefix.len()) == Some(&b'/'))
+}
+
+#[inline]
+fn eq_ignore_ascii_case_bytes(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b.iter())
+            .all(|(x, y)| x.eq_ignore_ascii_case(y))
+}
+
+#[inline]
+fn trim_trailing_slashes(bytes: &[u8]) -> &[u8] {
+    let mut end = bytes.len();
+    while end > 1 && bytes[end - 1] == b'/' {
+        end -= 1;
+    }
+    &bytes[..end]
+}
+
+/// Zero-allocation lexical pre-check for raw deletion paths before touching the filesystem.
+pub fn check_raw_deletion_bytes(raw: &[u8]) -> Result<(), PathGuardError> {
+    if raw.is_empty() {
+        return Err(PathGuardError::Empty);
+    }
+    if raw.contains(&0) {
+        return Err(PathGuardError::NullByte);
+    }
+    if raw[0] != b'/' {
+        return Err(PathGuardError::NotAbsolute);
+    }
+    for seg in raw.split(|b| *b == b'/') {
+        if seg == b".." {
+            return Err(PathGuardError::ParentTraversal);
+        }
+    }
+    Ok(())
+}
+
+/// Lexical pre-check for raw deletion path strings.
+pub fn check_raw_deletion_path(raw: &str) -> Result<(), PathGuardError> {
+    check_raw_deletion_bytes(raw.as_bytes())
+}
+
+/// Zero-allocation canonical policy check for deletion / Trash paths.
+///
+/// Enforces:
+/// 1. Non-empty, NUL-free, absolute path without `..` segments.
+/// 2. Not equal to any of the 17 `PROTECTED_SYSTEM_ROOTS`.
+/// 3. Not inside any of the 14 `FORBIDDEN_DELETION_PREFIXES`.
+/// 4. Must reside under `/Users/<user>/<item>` or `/Volumes/<vol>/<item>` (depth >= 4).
+/// 5. Cannot target `$HOME` itself, top-level `Library`/`Desktop`/`Documents`/`Downloads`,
+///    or any path inside `/Users/<user>/Library/Keychains` (case-insensitive).
+pub fn check_canonical_deletion_path(
+    canonical: &str,
+    home_canonical: Option<&str>,
+) -> Result<(), PathGuardError> {
+    let bytes = trim_trailing_slashes(canonical.as_bytes());
+    check_raw_deletion_bytes(bytes)?;
+
+    for &protected in PROTECTED_SYSTEM_ROOTS {
+        if bytes == protected.as_bytes() {
+            return Err(PathGuardError::ProtectedRoot);
+        }
+    }
+
+    for &prefix in FORBIDDEN_DELETION_PREFIXES {
+        if has_path_prefix_bytes(bytes, prefix.as_bytes()) {
+            return Err(PathGuardError::ForbiddenPrefix);
+        }
+    }
+
+    if !has_path_prefix_bytes(bytes, b"/Users") && !has_path_prefix_bytes(bytes, b"/Volumes") {
+        return Err(PathGuardError::OutsideAllowedHierarchy);
+    }
+
+    // Count non-empty path segments: root '/' + 3 segments equals Path::components().len() == 4
+    let mut seg_iter = bytes.split(|b| *b == b'/').filter(|s| !s.is_empty());
+    let seg0 = seg_iter.next();
+    let seg1 = seg_iter.next();
+    let seg2 = seg_iter.next();
+    let seg3 = seg_iter.next();
+
+    if seg0.is_none() || seg1.is_none() || seg2.is_none() {
+        return Err(PathGuardError::TooShallow);
+    }
+
+    if let Some(home) = home_canonical {
+        let home_bytes = trim_trailing_slashes(home.as_bytes());
+        if !home_bytes.is_empty() {
+            if bytes == home_bytes {
+                return Err(PathGuardError::UserHomeRoot);
+            }
+            if let Some(rest) = bytes.strip_prefix(home_bytes) {
+                if let Some(child) = rest.strip_prefix(b"/") {
+                    for &subdir in PROTECTED_HOME_SUBDIRS {
+                        if child == subdir.as_bytes() {
+                            return Err(PathGuardError::ProtectedHomeSubdir);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if let (Some(b"Users"), Some(_user), Some(sub)) = (seg0, seg1, seg2) {
+        if seg3.is_none()
+            && PROTECTED_HOME_SUBDIRS
+                .iter()
+                .any(|d| eq_ignore_ascii_case_bytes(sub, d.as_bytes()))
+        {
+            return Err(PathGuardError::ProtectedHomeSubdir);
+        }
+        if eq_ignore_ascii_case_bytes(sub, b"Library") {
+            if let Some(lib_child) = seg3 {
+                if eq_ignore_ascii_case_bytes(lib_child, b"Keychains") {
+                    return Err(PathGuardError::KeychainsForbidden);
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Rich-error raw-path pre-check invoked before touching filesystem metadata.
+pub fn validate_raw_deletion_path(raw_path: &str) -> Result<(), String> {
+    match check_raw_deletion_path(raw_path) {
+        Ok(()) => Ok(()),
+        Err(PathGuardError::Empty) => Err("Path cannot be empty".to_string()),
+        Err(PathGuardError::NullByte) => {
+            Err("Security Violation: Path contains null bytes".to_string())
+        }
+        Err(PathGuardError::NotAbsolute) => {
+            Err("Security Violation: Deletion path must be absolute".to_string())
+        }
+        Err(PathGuardError::ParentTraversal) => {
+            Err("Security Violation: Parent directory traversal ('..') is forbidden".to_string())
+        }
+        Err(_) => Err("Security Shield Blocked: Invalid deletion path".to_string()),
+    }
+}
+
+/// Validate both the raw deletion path and its resolved canonical path against system/home shields.
+pub fn validate_deletion_path_policy(
+    raw_path: &str,
+    canonical_path: &str,
+    home_canonical: Option<&str>,
+) -> Result<(), String> {
+    validate_raw_deletion_path(raw_path)?;
+
+    match check_canonical_deletion_path(canonical_path, home_canonical) {
+        Ok(()) => Ok(()),
+        Err(PathGuardError::Empty) => Err("Path cannot be empty".to_string()),
+        Err(PathGuardError::NullByte) => {
+            Err("Security Violation: Path contains null bytes".to_string())
+        }
+        Err(PathGuardError::NotAbsolute) => {
+            Err("Security Violation: Deletion path must be absolute".to_string())
+        }
+        Err(PathGuardError::ParentTraversal) => {
+            Err("Security Violation: Parent directory traversal ('..') is forbidden".to_string())
+        }
+        Err(PathGuardError::ProtectedRoot) => Err(format!(
+            "Security Shield Blocked: Attempt to delete protected system root '{}'",
+            canonical_path
+        )),
+        Err(PathGuardError::ForbiddenPrefix) => Err(format!(
+            "Security Shield Blocked: Path '{}' is inside a protected system directory",
+            canonical_path
+        )),
+        Err(PathGuardError::OutsideAllowedHierarchy) => Err(format!(
+            "Security Shield Blocked: Deletion only permitted under /Users/<user>/... or /Volumes/<vol>/... (got '{}')",
+            canonical_path
+        )),
+        Err(PathGuardError::TooShallow) => Err(format!(
+            "Security Shield Blocked: Path '{}' is too close to root or volume/home boundary",
+            canonical_path
+        )),
+        Err(PathGuardError::UserHomeRoot) => {
+            Err("Security Shield Blocked: Cannot delete entire user home directory".to_string())
+        }
+        Err(PathGuardError::ProtectedHomeSubdir) => Err(format!(
+            "Security Shield Blocked: Cannot delete top-level user directory '{}'",
+            canonical_path
+        )),
+        Err(PathGuardError::KeychainsForbidden) => Err(format!(
+            "Security Shield Blocked: Access to user Keychains '{}' is forbidden",
+            canonical_path
+        )),
+        Err(PathGuardError::InvalidFilename) => {
+            Err("Security Shield Blocked: Invalid filename".to_string())
+        }
+    }
+}
+
+/// Zero-allocation policy check for recovery destination paths (raw or canonicalized).
+pub fn check_recovery_dest_policy(path: &str) -> Result<(), PathGuardError> {
+    let bytes = trim_trailing_slashes(path.as_bytes());
+    check_raw_deletion_bytes(bytes)?;
+
+    if bytes == b"/" || bytes == b"/Users" || bytes == b"/Volumes" {
+        return Err(PathGuardError::ProtectedRoot);
+    }
+
+    for &prefix in FORBIDDEN_RECOVERY_DEST_PREFIXES {
+        if has_path_prefix_bytes(bytes, prefix.as_bytes()) {
+            return Err(PathGuardError::ForbiddenPrefix);
+        }
+    }
+
+    Ok(())
+}
+
+/// Rich-error wrapper around [`check_recovery_dest_policy`].
+pub fn validate_recovery_dest_policy(path: &str) -> Result<(), String> {
+    match check_recovery_dest_policy(path) {
+        Ok(()) => Ok(()),
+        Err(PathGuardError::NullByte) => {
+            Err("Security Violation: Destination path contains null bytes".to_string())
+        }
+        Err(PathGuardError::Empty) => {
+            Err("Security Violation: Destination directory cannot be empty".to_string())
+        }
+        Err(PathGuardError::NotAbsolute) => {
+            Err("Security Violation: Recovery destination must be an absolute path".to_string())
+        }
+        Err(PathGuardError::ParentTraversal) => {
+            Err("Security Violation: Destination path cannot contain '..' traversal".to_string())
+        }
+        Err(PathGuardError::ProtectedRoot) => Err(format!(
+            "Security Violation: Recovery destination '{}' cannot be a system root or top-level container.",
+            path
+        )),
+        Err(PathGuardError::ForbiddenPrefix) => Err(format!(
+            "Security Violation: Recovery destination '{}' cannot reside in a protected system directory.",
+            path
+        )),
+        Err(_) => Err(format!(
+            "Security Violation: Recovery destination '{}' is blocked.",
+            path
+        )),
+    }
+}
+
+/// Pure byte-slice filename sanitizer returning `(start, end)` bounds into `bytes`.
+///
+/// Invariant: any `Ok((start, end))` slice is non-empty, not `.` or `..`,
+/// and contains zero `\0`, `/`, or `\` characters.
+pub fn sanitize_recovery_filename_bounds(bytes: &[u8]) -> Result<(usize, usize), PathGuardError> {
+    if bytes.contains(&0) {
+        return Err(PathGuardError::NullByte);
+    }
+    let mut start = 0usize;
+    let mut end = bytes.len();
+    while start < end && bytes[start].is_ascii_whitespace() {
+        start += 1;
+    }
+    while end > start && bytes[end - 1].is_ascii_whitespace() {
+        end -= 1;
+    }
+    while end > start && (bytes[end - 1] == b'/' || bytes[end - 1] == b'\\') {
+        end -= 1;
+    }
+    if start >= end {
+        return Err(PathGuardError::InvalidFilename);
+    }
+
+    let trimmed = &bytes[start..end];
+    let mut last_sep: Option<usize> = None;
+    for (idx, &b) in trimmed.iter().enumerate() {
+        if b == b'/' || b == b'\\' {
+            last_sep = Some(idx);
+        }
+    }
+    let leaf_offset = last_sep.map_or(0, |idx| idx + 1);
+    let leaf = &trimmed[leaf_offset..];
+    if leaf.is_empty() || leaf == b"." || leaf == b".." {
+        return Err(PathGuardError::InvalidFilename);
+    }
+
+    Ok((start + leaf_offset, end))
+}
+
+/// Zero-allocation slice extractor returning the sanitized flat recovery filename.
+pub fn sanitize_recovery_filename_slice(raw: &str) -> Result<&str, PathGuardError> {
+    if raw.contains('\0') {
+        return Err(PathGuardError::NullByte);
+    }
+    let trimmed = raw.trim();
+    let (start, end) = sanitize_recovery_filename_bounds(trimmed.as_bytes())?;
+    Ok(&trimmed[start..end])
+}
+
+/// Sanitize a user- or artifact-supplied recovery filename into a safe flat filename.
+pub fn sanitize_recovery_filename(raw_name: &str) -> Result<String, String> {
+    match sanitize_recovery_filename_slice(raw_name) {
+        Ok(leaf) => Ok(leaf.to_string()),
+        Err(PathGuardError::NullByte) => Err("Target filename contains null byte".to_string()),
+        Err(_) => Err(format!("Invalid target filename '{}'", raw_name)),
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn proof_raw_deletion_path_blocks_nul_relative_and_traversal() {
+        let bytes: [u8; 8] = kani::any();
+        let res = check_raw_deletion_bytes(&bytes);
+        if res.is_ok() {
+            assert!(bytes[0] == b'/');
+            assert!(!bytes.contains(&0));
+            let has_dotdot = bytes.split(|b| *b == b'/').any(|seg| seg == b"..");
+            assert!(!has_dotdot);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(24)]
+    fn proof_canonical_deletion_blocks_protected_roots_prefixes_and_keychains() {
+        let root_idx: usize = kani::any();
+        kani::assume(root_idx < PROTECTED_SYSTEM_ROOTS.len());
+        assert!(check_canonical_deletion_path(PROTECTED_SYSTEM_ROOTS[root_idx], None).is_err());
+
+        let pfx_idx: usize = kani::any();
+        kani::assume(pfx_idx < FORBIDDEN_DELETION_PREFIXES.len());
+        assert!(check_canonical_deletion_path(FORBIDDEN_DELETION_PREFIXES[pfx_idx], None).is_err());
+
+        let sub_idx: usize = kani::any();
+        kani::assume(sub_idx < PROTECTED_HOME_SUBDIRS.len());
+        let sample = match sub_idx {
+            0 => "/Users/demo/Library",
+            1 => "/Users/demo/Desktop",
+            2 => "/Users/demo/Documents",
+            _ => "/Users/demo/Downloads",
+        };
+        assert!(check_canonical_deletion_path(sample, Some("/Users/demo")).is_err());
+        assert!(
+            check_canonical_deletion_path("/Users/demo/library/keychains/login.db", None).is_err()
+        );
+        assert!(check_canonical_deletion_path("/Volumes/USB", None).is_err());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn proof_sanitize_recovery_filename_safe() {
+        let bytes: [u8; 8] = kani::any();
+        if let Ok((start, end)) = sanitize_recovery_filename_bounds(&bytes) {
+            let leaf = &bytes[start..end];
+            assert!(!leaf.is_empty());
+            assert!(leaf != b".");
+            assert!(leaf != b"..");
+            assert!(!leaf.contains(&0));
+            assert!(!leaf.contains(&b'/'));
+            assert!(!leaf.contains(&b'\\'));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn test_protected_roots_and_prefixes_rejected() {
+        for &root in PROTECTED_SYSTEM_ROOTS {
+            assert!(check_canonical_deletion_path(root, None).is_err());
+        }
+        assert!(check_canonical_deletion_path("/System/Library/Extensions", None).is_err());
+        assert!(check_canonical_deletion_path("/private/etc/passwd", None).is_err());
+        assert!(check_canonical_deletion_path("/Volumes/USB", None).is_err());
+        assert!(check_canonical_deletion_path("/Users/demo", Some("/Users/demo")).is_err());
+    }
+
+    #[test]
+    fn test_protected_home_and_keychains_case_insensitive() {
+        for &sub in PROTECTED_HOME_SUBDIRS {
+            let p = format!("/Users/demo/{}", sub);
+            assert!(check_canonical_deletion_path(&p, Some("/Users/demo")).is_err());
+        }
+        assert!(check_canonical_deletion_path("/Users/demo/library/keychains", None).is_err());
+        assert!(check_canonical_deletion_path(
+            "/Users/demo/Library/Keychains/login.keychain-db",
+            None
+        )
+        .is_err());
+        assert!(check_canonical_deletion_path(
+            "/Users/demo/Library/Caches/com.example.app",
+            Some("/Users/demo")
+        )
+        .is_ok());
+        assert!(check_canonical_deletion_path("/Volumes/CAM_SD/DCIM/IMG_0001.JPG", None).is_ok());
+    }
+
+    #[test]
+    fn test_recovery_dest_and_filename_guards() {
+        for &pfx in FORBIDDEN_RECOVERY_DEST_PREFIXES {
+            assert!(check_recovery_dest_policy(pfx).is_err());
+        }
+        assert!(check_recovery_dest_policy("/Users/demo/Recovered").is_ok());
+        assert_eq!(
+            sanitize_recovery_filename("../../evil.jpg").unwrap(),
+            "evil.jpg"
+        );
+        assert!(sanitize_recovery_filename("").is_err());
+        assert!(sanitize_recovery_filename(".").is_err());
+        assert!(sanitize_recovery_filename("..").is_err());
+        assert!(sanitize_recovery_filename("foo/..").is_err());
+        assert!(sanitize_recovery_filename("a\0b").is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn prop_deletion_path_never_panics_and_blocks_traversal(raw in ".*") {
+            let res = check_raw_deletion_path(&raw);
+            if raw.is_empty() || raw.contains('\0') || !raw.starts_with('/') || raw.split('/').any(|s| s == "..") {
+                prop_assert!(res.is_err());
+            } else {
+                prop_assert!(res.is_ok());
+            }
+        }
+
+        #[test]
+        fn prop_sanitize_recovery_filename_always_flat(raw in ".*") {
+            if let Ok(clean) = sanitize_recovery_filename(&raw) {
+                prop_assert!(!clean.is_empty());
+                prop_assert_ne!(clean.as_str(), ".");
+                prop_assert_ne!(clean.as_str(), "..");
+                prop_assert!(!clean.contains('/'));
+                prop_assert!(!clean.contains('\\'));
+                prop_assert!(!clean.contains('\0'));
+            }
+        }
+    }
+}

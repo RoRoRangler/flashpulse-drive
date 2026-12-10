@@ -11,7 +11,7 @@
 [![Formal Methods](https://img.shields.io/badge/Verified-Kani%20%2B%20Miri%20%2B%20Proptest-16a34a?style=flat-square&logo=checkmarx)](#formal-methods-adversarial-hardening--verification)
 [![License](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-2563eb?style=flat-square)](LICENSE-MIT)
 
-[**Install**](#-install-in-30-seconds) · [**What It Does**](#-what-does-it-actually-do) · [**Visual Tour**](#-visual-tour) · [**Privacy & Permissions**](#-privacy-safety--permissions) · [**Formal Methods**](#-formal-methods-adversarial-hardening--verification) · [**Build from Source**](#-build-from-source)
+[**Install**](#-install-in-30-seconds) · [**What It Does**](#-what-does-it-actually-do) · [**Visual Tour**](#-visual-tour) · [**Privacy & Permissions**](#-privacy-safety--permissions) · [**Formal Methods & Playbook**](#-formal-methods-adversarial-hardening--verification) · [**Build from Source**](#-build-from-source)
 
 <br />
 
@@ -175,11 +175,20 @@ Storage utilities operate one bug away from erasing a boot container or causing 
 ### Key Architectural Safeguards
 
 - **Fail-Closed APFS Boot-Container Firewall (`os_traits.rs`):** Resolves synthesized APFS volumes (`disk3` → `disk0s2` physical store) via `diskutil info -plist` (`APFSPhysicalStores`, `ParentWholeDisk`, `APFSContainerReference`). Refuses any destructive operation if boot resolution is missing, malformed, or conflicting.
-- **Single-Use Approval Token & Pre-Format Revalidation ([`docs/format-safety.md`](docs/format-safety.md)):** Every destructive reformat requires a 60-second, single-use, scope-bound backend token paired with pre-format unmount checks and BSD partition identity revalidation.
+- **Single-Use Approval FSM & 3× Revalidation (`approval_fsm.rs`, [`docs/format-safety.md`](docs/format-safety.md)):** Every destructive reformat requires a 60-second, single-use, scope- and UUID-bound token destroyed unconditionally before validation (`slot.take()`) plus `revalidate → authorize → revalidate → unmount → revalidate → write` ordering.
 - **Scoped Privileged Elevation:** Never runs `chmod 666` on `/dev/rdisk*`. Executes privileged commands via parameterized single-use AppleScript (`on run argv`) and validated BSD nodes matching `^/dev/disk[0-9]+(s[0-9]+)?$`.
-- **Deletion, Recovery & Cleanup Guards ([`docs/deletion-safety.md`](docs/deletion-safety.md)):** Validates non-symlink regular files (`file_type().is_file()` & `!is_symlink()`), preserves trailing filename bytes verbatim when validating Trash paths, pins external directory walks to `st_dev`, and refuses cross-mount leakage.
+- **Zero-Alloc Path & Recovery Firewalls (`path_guard.rs`, [`docs/deletion-safety.md`](docs/deletion-safety.md)):** Blocks all 17 system roots, 14 prefixes, `..` traversal, top-level `$HOME` dirs, and `Keychains`; preserves trailing filename bytes verbatim when trashing without following leaf symlinks; pins external directory walks and recovery writes to separate `st_dev` mounts.
+- **Overflow-Safe Health & Retention Math (`telemetry_math.rs`):** Guards composite health scores (`0..=100`) with `i64::saturating_mul`, prevents divide-by-zero in sweep sampling, and sanitizes `NaN`/`±Inf` in Arrhenius charge-retention modeling.
 - **Crash-Safe SQLite Migration:** Legacy database imports use `rusqlite::backup::Backup`, run `PRAGMA integrity_check`, and atomically swap files only on verified success.
 - **Formal Direct-I/O Buffer & Concurrency FSM (`aligned_buffer.rs`, `worker_fsm.rs`):** `AlignedBuffer` guarantees identical allocator `Layout` invariants across threads and zero-size safety (`PageAlignedMarker`); `WorkerCoordinator` enforces monotonic state transitions under multi-threaded barriers.
+
+### 🎓 Learn From This Repo: Formal Methods & Atomic Architecture
+
+Beyond diagnosing storage hardware, **FlashPulse Drive doubles as a practical blueprint and teaching codebase** for building high-risk software you can actually prove safe. Instead of testing only "happy paths," we atomized **8 pure, zero-GUI Rust modules** in [`crates/flashpulse-core`](crates/flashpulse-core) so mathematical verifiers (`Kani` CBMC, `Miri`, `proptest`) can exhaustively check state machines, bounds, and raw memory without OS/UI noise:
+
+- **[First-Principles Formal Methods Guide](docs/formal-methods-guide.md)** — What formal methods are, how the **6-Rung Verification Ladder** works (`Types → Unit/Fault Tests → proptest → Miri → Kani CBMC → Static Gates`), real bugs caught (`i64 -> i32` overflow, divide-by-zero, `NaN` propagation), and Kani SAT-blowup lessons learned.
+- **[Atomic Architecture Blueprint](docs/atomic-architecture-blueprint.md)** — How to separate **Pure Core / Imperative Shell**, write zero-alloc verdict cores alongside rich user errors, wrap syscalls in OS trait seams (`DiskCommandRunner`, `FormatRunner`), and enforce fail-closed guardrails.
+- **[Copy-Pasteable Starter Kit & Checklist (`docs/templates/`)](docs/templates/README.md)** — Drop-in Rust core module template ([`starter-core-lib.rs`](docs/templates/starter-core-lib.rs)), path-gated formal CI workflow ([`starter-ci-formal.yml`](docs/templates/starter-ci-formal.yml)), local verifier ([`starter-verify-all.sh`](docs/templates/starter-verify-all.sh)), and pre-release security checklist ([`security-guardrails-checklist.md`](docs/templates/security-guardrails-checklist.md)).
 
 ### Independent Verification Matrix
 
@@ -192,9 +201,9 @@ Run the entire local verification gate with one command:
 | Verification Layer | Command | Verified Scope | Where It Runs |
 | :--- | :--- | :--- | :--- |
 | **Rust Format & Strict Clippy** | `cargo fmt --all -- --check` & `cargo clippy --workspace --all-targets -- -D warnings` | Zero-warning lint policy across core, Tauri backend & tests | CI (PR/push) + `verify-all.sh` |
-| **Unit, Property & Fault-Injection Tests** | `cargo test --workspace` | **133 passing tests** (**36** in `flashpulse-core` incl. `proptest` & `MockDiskRunner` plist fault-injection + **97** in `src-tauri`; 1 physical `/Volumes/LABTEST` test ignored without lab hardware) | CI (`macos-15`) + `verify-all.sh` |
+| **Unit, Property & Fault-Injection Tests** | `cargo test --workspace` | **144 passing tests** (**48** in `flashpulse-core` incl. **18 `proptest` suites across all 8 modules** & `MockDiskRunner` plist fault-injection + **96** in `src-tauri`; 2 physical-disk tests ignored without lab hardware) | CI (`macos-15`) + `verify-all.sh` |
 | **Miri Undefined Behavior Analyzer** | `cargo +nightly miri test -p flashpulse-core` | Strict provenance, `AlignedBuffer` cross-thread drop invariants, zero-UB byte carving | CI (`ubuntu-latest`) + optional local |
-| **Kani Bounded Model Checking** | `cargo kani -p flashpulse-core` | **8 `#[kani::proof]` harnesses** across `aligned_buffer` (2), `carving` (3), `validation` (2), and `worker_fsm` (1) | CI (`ubuntu-latest`, Kani `0.68.0`) + optional local |
+| **Kani Bounded Model Checking** | `cargo kani -p flashpulse-core` | **17 `#[kani::proof]` harnesses** across `aligned_buffer` (2), `carving` (3), `validation` (2), `worker_fsm` (1), `path_guard` (3), `approval_fsm` (3), and `telemetry_math` (3) | CI (`ubuntu-latest`, Kani `0.68.0`) + optional local |
 | **Frontend Diagnostics, Tests & Build** | `npm run check && npm test && npm run build` | `svelte-check` (**0** errors/warnings), Vitest (**10** safety/byte-format specs), Vite production bundle | CI (`ubuntu-latest`) + `verify-all.sh` |
 | **Static Security & PII Hygiene Gate** | Python gate in `verify-all.sh` | Asserts **0** `chmod 666`, **0** `{@html` XSS sinks in `src/`, **0** `Command::new("git")`, **0** home-path leaks, **0** `BrowserMock` in `dist/` | `verify-all.sh` |
 
@@ -261,4 +270,4 @@ npm run tauri dev
 
 Licensed under either the **[Apache License 2.0](LICENSE-APACHE)** or the **[MIT License](LICENSE-MIT)** at your option. The “FlashPulse Drive” name and brand assets are not licensed for forks to imply endorsement.
 
-**[Open-Source Trust Center](https://rororangler.github.io/flashpulse-drive/trust/)** · **[Trust Policy](TRUST.md)** · **[Security Policy](SECURITY.md)** · **[Privacy Policy](PRIVACY.md)** · **[Support](SUPPORT.md)** · **[Architecture](ARCHITECTURE.md)**
+**[Open-Source Trust Center](https://rororangler.github.io/flashpulse-drive/trust/)** · **[Trust Policy](TRUST.md)** · **[Security Policy](SECURITY.md)** · **[Privacy Policy](PRIVACY.md)** · **[Support](SUPPORT.md)** · **[Architecture](ARCHITECTURE.md)** · **[Formal Methods Guide](docs/formal-methods-guide.md)** · **[Starter Kit](docs/templates/README.md)** · **[Changelog](CHANGELOG.md)** · **[Contributing](CONTRIBUTING.md)**

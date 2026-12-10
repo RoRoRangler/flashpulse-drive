@@ -520,18 +520,20 @@ pub fn calculate_factory_age_and_dielectric(
         if parts.len() == 2 {
             if let (Ok(year), Ok(month)) = (parts[0].parse::<i32>(), parts[1].parse::<i32>()) {
                 let now = chrono::Utc::now();
-                let current_year = now.year() as f64;
-                let current_month = now.month() as f64;
-                let card_year = year as f64 + (month as f64 / 12.0);
-                let current_decimal = current_year + (current_month / 12.0);
-                let age_years = (current_decimal - card_year).max(0.0) as f32;
-                let expected_retention_years = (5.0 - (age_years * 0.35)).max(0.5);
-                let fatigue = (100.0 - (age_years as f64 * 3.5)).clamp(30.0, 99.0) as u8;
-                return (
-                    Some(age_years),
-                    Some(expected_retention_years),
-                    Some(fatigue),
-                );
+                if let Some((age_years, expected_retention_years, fatigue)) =
+                    flashpulse_core::telemetry_math::calculate_factory_age_and_dielectric_at(
+                        year,
+                        month,
+                        now.year(),
+                        now.month() as i32,
+                    )
+                {
+                    return (
+                        Some(age_years),
+                        Some(expected_retention_years),
+                        Some(fatigue),
+                    );
+                }
             }
         }
     }
@@ -584,26 +586,12 @@ pub fn calculate_thermal_estimate(
     active_transfer_mb_s: f64,
 ) -> ThermalEstimate {
     let chassis_base = get_chassis_ambient_temp();
-
-    let base_temp = if is_sd_card {
-        chassis_base.saturating_add(2).max(30)
-    } else if is_usb {
-        23u8.saturating_add(7) // room ambient ~23C + USB bridge idle ~7C
-    } else {
-        chassis_base
-    };
-
-    let delta = if active_transfer_mb_s > 40.0 {
-        16
-    } else if active_transfer_mb_s > 15.0 {
-        10
-    } else if active_transfer_mb_s > 1.0 {
-        5
-    } else {
-        1
-    };
-
-    let estimated = base_temp.saturating_add(delta);
+    let (estimated, delta) = flashpulse_core::telemetry_math::estimate_thermal_celsius(
+        chassis_base,
+        is_sd_card,
+        is_usb,
+        active_transfer_mb_s,
+    );
 
     let (zone, rec) = if estimated < 37 {
         (
@@ -1187,7 +1175,7 @@ fn get_health_system_profiler(device: &str) -> Result<DriveHealth> {
     ))
 }
 
-/// Calculate composite health score 0–100
+/// Calculate composite health score 0–100 via `flashpulse_core::telemetry_math`.
 fn calculate_health_score(
     smart_status: &SmartStatus,
     percentage_used: Option<u8>,
@@ -1197,57 +1185,22 @@ fn calculate_health_score(
     temperature_celsius: Option<u8>,
     critical_warning: u64,
 ) -> u8 {
-    if matches!(smart_status, SmartStatus::Failed) {
-        return 0;
-    }
-    if critical_warning & 0x0C != 0 {
-        return 5; // Media read-only or reliability degraded
-    }
-
-    let mut score = 100i32;
-
-    // Wear level (most important for SSDs)
-    if let Some(pct_used) = percentage_used {
-        score -= (pct_used as i32 / 5).min(40); // max -40 points
-    }
-
-    // Available spare (NVMe)
-    if let Some(spare) = available_spare {
-        if spare < 10 {
-            score -= 30;
-        } else if spare < 25 {
-            score -= 15;
-        } else if spare < 50 {
-            score -= 5;
+    let core_state = match smart_status {
+        SmartStatus::Passed => flashpulse_core::telemetry_math::DriveSmartState::Passed,
+        SmartStatus::Failed => flashpulse_core::telemetry_math::DriveSmartState::Failed,
+        SmartStatus::NotSupported | SmartStatus::Unknown => {
+            flashpulse_core::telemetry_math::DriveSmartState::Unknown
         }
-    }
-
-    // Reallocated sectors (HDD)
-    if let Some(relo) = reallocated_sectors {
-        if relo > 0 {
-            score -= (relo as i32 * 5).min(40);
-        }
-    }
-
-    // Pending sectors
-    if let Some(pend) = pending_sectors {
-        if pend > 0 {
-            score -= (pend as i32 * 3).min(20);
-        }
-    }
-
-    // Temperature
-    if let Some(temp) = temperature_celsius {
-        if temp > 70 {
-            score -= 20;
-        } else if temp > 60 {
-            score -= 10;
-        } else if temp > 55 {
-            score -= 5;
-        }
-    }
-
-    score.clamp(0, 100) as u8
+    };
+    flashpulse_core::telemetry_math::calculate_health_score(
+        core_state,
+        percentage_used,
+        available_spare,
+        reallocated_sectors,
+        pending_sectors,
+        temperature_celsius,
+        critical_warning,
+    )
 }
 
 /// Check TRIM status for all drives

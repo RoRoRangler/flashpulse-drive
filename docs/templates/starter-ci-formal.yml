@@ -1,0 +1,75 @@
+# Starter path-gated Formal Verification CI workflow
+# Copy to `.github/workflows/ci-formal.yml` and adjust crate/path names.
+
+name: Formal CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    outputs:
+      rust_core: ${{ steps.filter.outputs.rust_core }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ -z "$BEFORE_SHA" ]; then
+            echo "rust_core=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only "${BEFORE_SHA}" HEAD || echo "")
+          if printf '%s\n' "$CHANGED" | grep -qE '^(crates/my-core/|Cargo\.toml$|Cargo\.lock$|\.github/workflows/)'; then
+            echo "rust_core=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rust_core=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  rust-core-miri:
+    name: Rust Core, Clippy & Miri
+    needs: changes
+    if: needs.changes.outputs.rust_core == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable clippy -p my-core --all-targets -- -D warnings
+      - run: cargo +stable test -p my-core
+      - env:
+          MIRIFLAGS: -Zmiri-disable-isolation
+          PROPTEST_CASES: 16
+        run: cargo +nightly miri test -p my-core
+
+  rust-core-kani:
+    name: Rust Core Kani Proofs
+    needs: changes
+    if: needs.changes.outputs.rust_core == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: model-checking/kani-github-action@v1
+        with:
+          kani-version: '0.68.0'
+          working-directory: '.'
+          args: '-p my-core --output-format=terse'

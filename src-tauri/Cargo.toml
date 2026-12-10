@@ -1,6 +1,6 @@
 [package]
 name = "flashpulse-drive"
-version = "2026.12.0"
+version = "2026.12.1"
 license = "MIT OR Apache-2.0"
 edition = "2021"
 description = "FlashPulse Drive: Precision Storage & Silicon Companion"

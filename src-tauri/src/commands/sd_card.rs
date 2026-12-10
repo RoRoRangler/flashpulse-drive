@@ -999,29 +999,24 @@ pub fn calculate_arrhenius_retention_internal(
     pe_cycles: u32,
     rated_pe: u32,
 ) -> ArrheniusRetentionResult {
-    let ea_ev = 1.1;
-    let kb = 8.617333262145e-5;
-
-    let t_ref_k = 25.0 + 273.15;
-    let t_target_k = (ambient_temp_c + 273.15).max(250.0);
-
-    let exponent = (ea_ev / kb) * (1.0 / t_ref_k - 1.0 / t_target_k);
-    let af = exponent.exp();
-
-    let baseline_retention_years = 10.0;
-    let wear_ratio = (pe_cycles as f64 / (rated_pe.max(1) as f64)).min(2.5);
-    let wear_penalty = 1.0 + 9.0 * wear_ratio.powf(1.8);
-
-    let effective_retention_years = (baseline_retention_years / (af * wear_penalty)).max(0.01);
-    let effective_retention_days = effective_retention_years * 365.25;
+    let m = flashpulse_core::telemetry_math::compute_arrhenius_metrics(
+        ambient_temp_c,
+        pe_cycles,
+        rated_pe,
+    );
+    let ea_ev = m.activation_energy_ev;
+    let af = m.acceleration_factor;
+    let wear_penalty = m.wear_penalty;
+    let effective_retention_years = m.estimated_retention_years;
+    let effective_retention_days = m.estimated_retention_days;
     let room_temp_ratio = af;
 
     let explanation = format!(
         "Arrhenius law dictates that charge leakage rates scale exponentially with temperature. At {:.1}°C, quantum thermal excitation causes stored electrons to escape the dielectric barrier {:.1}× faster than at standard 25°C room temperature. P/E cycling ({}/{} cycles) has accumulated lattice defects that accelerate leakage by an additional {:.1}×.",
-        ambient_temp_c, af, pe_cycles, rated_pe, wear_penalty
+        m.clamped_temp_c, af, pe_cycles, rated_pe, wear_penalty
     );
 
-    let recommendation = if ambient_temp_c > 45.0 {
+    let recommendation = if m.clamped_temp_c > 45.0 {
         "CRITICAL: Extreme thermal acceleration! Never leave flash storage in a parked automobile or direct sun. Refresh data every 3-6 months.".to_string()
     } else if effective_retention_years < 1.0 {
         "WARNING: Retention window under 12 months. Power up drive to trigger background patrol read & rewrite.".to_string()
@@ -1031,7 +1026,7 @@ pub fn calculate_arrhenius_retention_internal(
     };
 
     ArrheniusRetentionResult {
-        ambient_temp_celsius: ambient_temp_c,
+        ambient_temp_celsius: m.clamped_temp_c,
         pe_cycle_count: pe_cycles,
         rated_pe_limit: rated_pe,
         activation_energy_ev: ea_ev,

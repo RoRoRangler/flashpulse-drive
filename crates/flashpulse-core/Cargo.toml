@@ -1,6 +1,6 @@
 [package]
 name = "flashpulse-core"
-version = "2026.12.0"
+version = "2026.12.1"
 license = "MIT OR Apache-2.0"
 edition = "2021"
 description = "Pure-Rust core algorithms, validation invariants, worker state machine, and OS trait seams for FlashPulse Drive"
