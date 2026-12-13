@@ -760,7 +760,7 @@ pub fn extract_from_linux_sysfs(target: &str) -> Option<SdCardCid> {
         let prod_rev = std::fs::read_to_string(format!("{sys_dev}/prv"))
             .ok()
             .or_else(|| std::fs::read_to_string(format!("{sys_dev}/hwrev")).ok())
-            .unwrap_or_else(|_| "1.0".to_string())
+            .unwrap_or_else(|| "1.0".to_string())
             .trim()
             .to_string();
         let serial = std::fs::read_to_string(format!("{sys_dev}/serial"))
