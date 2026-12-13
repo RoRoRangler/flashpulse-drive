@@ -1670,7 +1670,7 @@ export interface AdvisorTelemetryEntry {
 }
 
 export interface RuntimeCapabilities {
-  platform: "macos" | "ios" | "other";
+  platform: "macos" | "linux" | "ios" | "other";
   edition: "direct_lab" | "mac_app_store" | "ios_app_store";
   is_app_sandboxed: boolean;
   supports_raw_smart: boolean;

@@ -400,40 +400,59 @@ fn validate_tm_snapshot_name(name: &str) -> anyhow::Result<&str> {
 }
 
 pub fn list_time_machine_snapshots() -> anyhow::Result<Vec<SnapshotInfo>> {
-    let output = Command::new("tmutil")
-        .args(["listlocalsnapshots", "/"])
-        .output()?;
+    #[cfg(target_os = "macos")]
+    {
+        let output = Command::new("tmutil")
+            .args(["listlocalsnapshots", "/"])
+            .output()?;
 
-    let text = String::from_utf8_lossy(&output.stdout);
-    let snapshots: Vec<SnapshotInfo> = text
-        .lines()
-        .filter(|l| l.contains("com.apple.TimeMachine"))
-        .map(|line| {
-            let name = line.trim().to_string();
-            // Extract date from name like: com.apple.TimeMachine.2024-11-15-143000
-            let date = name.split('.').next_back().unwrap_or("unknown").to_string();
-            SnapshotInfo {
-                name: name.clone(),
-                date,
-                size_bytes: None, // tmutil doesn't easily provide this
-            }
-        })
-        .collect();
+        let text = String::from_utf8_lossy(&output.stdout);
+        let snapshots: Vec<SnapshotInfo> = text
+            .lines()
+            .filter(|l| l.contains("com.apple.TimeMachine"))
+            .map(|line| {
+                let name = line.trim().to_string();
+                // Extract date from name like: com.apple.TimeMachine.2024-11-15-143000
+                let date = name.split('.').next_back().unwrap_or("unknown").to_string();
+                SnapshotInfo {
+                    name: name.clone(),
+                    date,
+                    size_bytes: None, // tmutil doesn't easily provide this
+                }
+            })
+            .collect();
 
-    Ok(snapshots)
+        Ok(snapshots)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(vec![])
+    }
 }
 
 pub fn delete_time_machine_snapshot(name: &str) -> anyhow::Result<()> {
     let validated = validate_tm_snapshot_name(name)?;
-    let output = Command::new("tmutil")
-        .args(["deletelocalsnapshots", validated])
-        .output()?;
+    #[cfg(target_os = "macos")]
+    {
+        let output = Command::new("tmutil")
+            .args(["deletelocalsnapshots", validated])
+            .output()?;
 
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        return Err(anyhow::anyhow!("Failed to delete snapshot: {}", err));
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr);
+            return Err(anyhow::anyhow!("Failed to delete snapshot: {}", err));
+        }
+        Ok(())
     }
-    Ok(())
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = validated;
+        Err(anyhow::anyhow!(
+            "Time Machine snapshots are only available on macOS"
+        ))
+    }
 }
 
 // ─── Old Downloads ──────────────────────────────────────────────────────────

@@ -46,7 +46,10 @@ pub const FORBIDDEN_DELETION_PREFIXES: &[&str] = &[
 /// Protected direct top-level directories inside a user's home folder.
 pub const PROTECTED_HOME_SUBDIRS: &[&str] = &["Library", "Desktop", "Documents", "Downloads"];
 
-/// Forbidden macOS system directory prefixes for forensic recovery output destinations.
+/// Protected hidden config/credential directories inside Linux `$HOME`.
+pub const PROTECTED_LINUX_HOME_DOTDIRS: &[&str] = &[".ssh", ".gnupg", ".config", ".local"];
+
+/// Forbidden macOS & Linux system directory prefixes for forensic recovery output destinations.
 pub const FORBIDDEN_RECOVERY_DEST_PREFIXES: &[&str] = &[
     "/System",
     "/Library",
@@ -62,6 +65,13 @@ pub const FORBIDDEN_RECOVERY_DEST_PREFIXES: &[&str] = &[
     "/cores",
     "/opt",
     "/tmp",
+    "/boot",
+    "/proc",
+    "/sys",
+    "/root",
+    "/lib",
+    "/lib64",
+    "/srv",
 ];
 
 /// Compact, copyable policy violation code produced by the zero-allocation core.
@@ -174,6 +184,21 @@ pub fn check_user_hierarchy_segments(
                 }
             }
         }
+    } else if seg0 == b"home" {
+        if seg3.is_none()
+            && (PROTECTED_HOME_SUBDIRS
+                .iter()
+                .any(|d| eq_ignore_ascii_case_bytes(seg2, d.as_bytes()))
+                || PROTECTED_LINUX_HOME_DOTDIRS
+                    .iter()
+                    .any(|d| eq_ignore_ascii_case_bytes(seg2, d.as_bytes())))
+        {
+            return Err(PathGuardError::ProtectedHomeSubdir);
+        }
+        if eq_ignore_ascii_case_bytes(seg2, b".ssh") || eq_ignore_ascii_case_bytes(seg2, b".gnupg")
+        {
+            return Err(PathGuardError::KeychainsForbidden);
+        }
     }
     Ok(())
 }
@@ -184,9 +209,10 @@ pub fn check_user_hierarchy_segments(
 /// 1. Non-empty, NUL-free, absolute path without `..` segments.
 /// 2. Not equal to any of the 17 `PROTECTED_SYSTEM_ROOTS`.
 /// 3. Not inside any of the 14 `FORBIDDEN_DELETION_PREFIXES`.
-/// 4. Must reside under `/Users/<user>/<item>` or `/Volumes/<vol>/<item>` (depth >= 4).
-/// 5. Cannot target `$HOME` itself, top-level `Library`/`Desktop`/`Documents`/`Downloads`,
-///    or any path inside `/Users/<user>/Library/Keychains` (case-insensitive).
+/// 4. Must reside under `/Users/<user>/<item>`, `/Volumes/<vol>/<item>`,
+///    `/home/<user>/<item>`, `/mnt/<vol>/<item>`, `/media/.../<item>`, or `/run/media/<user>/<vol>/<item>`.
+/// 5. Cannot target `$HOME` itself, top-level home dirs (`Library`/`Desktop`/`Documents`/`Downloads`/
+///    `.ssh`/`.gnupg`/`.config`/`.local`), `/Users/<user>/Library/Keychains`, or `~/.local/share/keyrings`.
 pub fn check_canonical_deletion_path(
     canonical: &str,
     home_canonical: Option<&str>,
@@ -206,7 +232,14 @@ pub fn check_canonical_deletion_path(
         }
     }
 
-    if !has_path_prefix_bytes(bytes, b"/Users") && !has_path_prefix_bytes(bytes, b"/Volumes") {
+    let is_run_media = has_path_prefix_bytes(bytes, b"/run/media");
+    if !has_path_prefix_bytes(bytes, b"/Users")
+        && !has_path_prefix_bytes(bytes, b"/Volumes")
+        && !has_path_prefix_bytes(bytes, b"/home")
+        && !has_path_prefix_bytes(bytes, b"/mnt")
+        && !has_path_prefix_bytes(bytes, b"/media")
+        && !is_run_media
+    {
         return Err(PathGuardError::OutsideAllowedHierarchy);
     }
 
@@ -231,6 +264,15 @@ pub fn check_canonical_deletion_path(
     if seg_count < 3 {
         return Err(PathGuardError::TooShallow);
     }
+    if is_run_media {
+        let mut j = i;
+        while j < bytes.len() && bytes[j] == b'/' {
+            j += 1;
+        }
+        if seg_count < 4 || j >= bytes.len() {
+            return Err(PathGuardError::TooShallow);
+        }
+    }
 
     if let Some(home) = home_canonical {
         let home_bytes = trim_trailing_slashes(home.as_bytes());
@@ -242,6 +284,11 @@ pub fn check_canonical_deletion_path(
                 if let Some(child) = rest.strip_prefix(b"/") {
                     for &subdir in PROTECTED_HOME_SUBDIRS {
                         if child == subdir.as_bytes() {
+                            return Err(PathGuardError::ProtectedHomeSubdir);
+                        }
+                    }
+                    for &dotdir in PROTECTED_LINUX_HOME_DOTDIRS {
+                        if child == dotdir.as_bytes() {
                             return Err(PathGuardError::ProtectedHomeSubdir);
                         }
                     }
@@ -257,6 +304,14 @@ pub fn check_canonical_deletion_path(
     } else {
         None
     };
+
+    if seg0 == b"home"
+        && eq_ignore_ascii_case_bytes(seg2, b".local")
+        && seg3.is_some_and(|s| eq_ignore_ascii_case_bytes(s, b"share"))
+        && has_path_prefix_bytes(&bytes[segs[3].1..], b"/keyrings")
+    {
+        return Err(PathGuardError::KeychainsForbidden);
+    }
 
     check_user_hierarchy_segments(seg0, seg2, seg3)
 }
@@ -308,7 +363,7 @@ pub fn validate_deletion_path_policy(
             canonical_path
         )),
         Err(PathGuardError::OutsideAllowedHierarchy) => Err(format!(
-            "Security Shield Blocked: Deletion only permitted under /Users/<user>/... or /Volumes/<vol>/... (got '{}')",
+            "Security Shield Blocked: Deletion only permitted under user home or removable mount directories (got '{}')",
             canonical_path
         )),
         Err(PathGuardError::TooShallow) => Err(format!(
@@ -553,6 +608,55 @@ mod tests {
         )
         .is_ok());
         assert!(check_canonical_deletion_path("/Volumes/CAM_SD/DCIM/IMG_0001.JPG", None).is_ok());
+    }
+
+    #[test]
+    fn test_linux_deletion_and_credential_guards() {
+        for forbidden in [
+            "/boot/vmlinuz",
+            "/proc/1/mem",
+            "/sys/class/block",
+            "/root/.bashrc",
+            "/lib/systemd",
+            "/lib64/ld-linux-x86-64.so.2",
+            "/srv/www",
+            "/run/systemd/private",
+            "/media",
+            "/media/demo",
+            "/run/media",
+            "/run/media/demo",
+            "/run/media/demo/SDCARD",
+            "/mnt/usb",
+            "/home",
+            "/home/demo",
+            "/home/demo/Desktop",
+            "/home/demo/Documents",
+            "/home/demo/Downloads",
+            "/home/demo/.ssh",
+            "/home/demo/.ssh/id_ed25519",
+            "/home/demo/.gnupg/secring.gpg",
+            "/home/demo/.config",
+            "/home/demo/.local",
+            "/home/demo/.local/share/keyrings/login.keyring",
+        ] {
+            assert!(
+                check_canonical_deletion_path(forbidden, Some("/home/demo")).is_err(),
+                "expected '{}' to be blocked",
+                forbidden
+            );
+        }
+
+        assert!(check_canonical_deletion_path(
+            "/home/demo/Downloads/old_iso.iso",
+            Some("/home/demo")
+        )
+        .is_ok());
+        assert!(check_canonical_deletion_path(
+            "/run/media/demo/SDCARD/DCIM/IMG_0001.JPG",
+            Some("/home/demo")
+        )
+        .is_ok());
+        assert!(check_canonical_deletion_path("/mnt/usb/DCIM/.DS_Store", None).is_ok());
     }
 
     #[test]

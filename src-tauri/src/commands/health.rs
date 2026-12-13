@@ -83,25 +83,36 @@ pub async fn get_trim_status() -> Result<Vec<TrimStatus>, String> {
 /// This shows a system dialog requesting admin credentials
 #[tauri::command]
 pub async fn enable_trim() -> Result<String, String> {
-    // We use osascript to request admin auth and run trimforce
-    // This presents the standard macOS authentication dialog
-    let output = tokio::task::spawn_blocking(|| {
-        std::process::Command::new("osascript")
-            .args([
-                "-e",
-                r#"do shell script "trimforce enable" with administrator privileges"#,
-            ])
-            .output()
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    {
+        // We use osascript to request admin auth and run trimforce
+        // This presents the standard macOS authentication dialog
+        let output = tokio::task::spawn_blocking(|| {
+            std::process::Command::new("osascript")
+                .args([
+                    "-e",
+                    r#"do shell script "trimforce enable" with administrator privileges"#,
+                ])
+                .output()
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
 
-    if output.status.success() {
-        Ok("TRIM enabled successfully. A restart is required.".into())
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-        Err(format!("Failed to enable TRIM: {}", stderr))
+        if output.status.success() {
+            Ok("TRIM enabled successfully. A restart is required.".into())
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+            Err(format!("Failed to enable TRIM: {}", stderr))
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err(
+            "On Linux, enable periodic SSD TRIM/discard using systemd: sudo systemctl enable --now fstrim.timer"
+                .into(),
+        )
     }
 }
 

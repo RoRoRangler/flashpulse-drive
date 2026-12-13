@@ -39,8 +39,10 @@ fn sandbox_volume(path: PathBuf) -> Result<Volume, String> {
         return Err(std::io::Error::last_os_error().to_string());
     }
     let stat = unsafe { stat.assume_init() };
-    let total_space = u64::from(stat.f_blocks) * stat.f_frsize;
-    let available_space = u64::from(stat.f_bavail) * stat.f_frsize;
+    #[allow(clippy::unnecessary_cast)]
+    let total_space = (stat.f_blocks as u64).saturating_mul(stat.f_frsize as u64);
+    #[allow(clippy::unnecessary_cast)]
+    let available_space = (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64);
     let mount_point = path.to_string_lossy().into_owned();
     crate::security::SANDBOX_VOLUME.get_or_init(|| path);
     Ok(Volume {
@@ -76,13 +78,21 @@ fn mounted_volumes() -> Vec<Volume> {
                 || mount.contains("/Developer/CoreDevice")
                 || mount == "/dev"
                 || mount == "/net"
-                || mount == "/home"
+                || (cfg!(target_os = "macos") && mount == "/home")
+                || (cfg!(target_os = "linux")
+                    && (mount == "/boot"
+                        || mount == "/boot/efi"
+                        || mount.starts_with("/snap")
+                        || mount.starts_with("/proc")
+                        || mount.starts_with("/sys")
+                        || mount.starts_with("/var/lib/docker")
+                        || (mount == "/run"
+                            || (mount.starts_with("/run/") && !mount.starts_with("/run/media")))))
             {
                 return None;
             }
 
-            // Strictly filter network file systems (SMB, NFS, AFP, CIFS, WebDAV)
-            // This prevents macOS TCC prompts ("FlashPulse would like to access files on a network volume")
+            // Strictly filter network & pseudo virtual file systems
             let fs_str = disk
                 .file_system()
                 .to_string_lossy()
@@ -95,6 +105,25 @@ fn mounted_volumes() -> Vec<Volume> {
                 || fs_str.contains("autofs")
                 || fs_str.contains("webdav")
                 || mount.starts_with("/Volumes/.timemachine")
+                || (cfg!(target_os = "linux")
+                    && matches!(
+                        fs_str.as_str(),
+                        "tmpfs"
+                            | "devtmpfs"
+                            | "squashfs"
+                            | "overlay"
+                            | "proc"
+                            | "sysfs"
+                            | "cgroup"
+                            | "cgroup2"
+                            | "tracefs"
+                            | "fuse.portal"
+                            | "efivarfs"
+                            | "ramfs"
+                            | "securityfs"
+                            | "debugfs"
+                            | "pstore"
+                    ))
             {
                 return None;
             }
@@ -149,12 +178,23 @@ pub async fn prune_scan_caches(app: tauri::AppHandle) {
                     if mount.starts_with("/net")
                         || mount.starts_with("//")
                         || mount.starts_with("/Volumes/.timemachine")
+                        || (cfg!(target_os = "linux")
+                            && (mount == "/boot"
+                                || mount == "/boot/efi"
+                                || mount.starts_with("/snap")
+                                || mount.starts_with("/proc")
+                                || mount.starts_with("/sys")))
                         || fs_str.contains("smbfs")
                         || fs_str.contains("nfs")
                         || fs_str.contains("afp")
                         || fs_str.contains("cifs")
                         || fs_str.contains("autofs")
                         || fs_str.contains("webdav")
+                        || (cfg!(target_os = "linux")
+                            && matches!(
+                                fs_str.as_str(),
+                                "tmpfs" | "devtmpfs" | "squashfs" | "overlay" | "proc" | "sysfs"
+                            ))
                     {
                         None
                     } else {

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::os::unix::fs::MetadataExt;
 
 use jwalk::WalkDir;
@@ -182,9 +182,9 @@ pub fn dir_size_fast(dir: &Path) -> (u64, usize) {
         if let Ok(entry) = entry {
             if entry.file_type().is_file() {
                 if let Ok(meta) = entry.metadata() {
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
                     let file_size = (meta.blocks() * 512).min(meta.len());
-                    #[cfg(not(target_os = "macos"))]
+                    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
                     let file_size = meta.len();
 
                     total_size += file_size;
@@ -298,17 +298,21 @@ where
 
     let root_path_str = root.to_string_lossy().to_string();
     let root_name = if root == Path::new("/") {
-        "Macintosh HD".to_string()
+        if cfg!(target_os = "macos") {
+            "Macintosh HD".to_string()
+        } else {
+            "System Root".to_string()
+        }
     } else {
         root.file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| root_path_str.clone())
     };
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let root_dev = std::fs::metadata(root).ok().map(|m| m.dev());
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let mut seen_inodes: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
 
     let mut root_node = IntermediateNode {
@@ -440,7 +444,7 @@ where
         let meta = entry.metadata().ok();
 
         // Check filesystem device boundary: do not cross onto external disks or mounted DMGs
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Some(rdev) = root_dev {
             if let Some(m) = meta.as_ref() {
                 // Same-filesystem check (allows firmlinks which share rdev, skips external mounts)
@@ -454,7 +458,7 @@ where
         let size = if is_dir || is_symlink {
             0
         } else if let Some(m) = meta.as_ref() {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             {
                 // Hard link deduplication: if nlink > 1 and already counted, size = 0
                 let nlink = m.nlink();
@@ -468,7 +472,7 @@ where
                     physical.min(logical)
                 }
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             {
                 m.len()
             }

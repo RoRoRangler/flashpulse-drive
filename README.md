@@ -200,10 +200,10 @@ Run the entire local verification gate with one command:
 
 | Verification Layer | Command | Verified Scope | Where It Runs |
 | :--- | :--- | :--- | :--- |
-| **Rust Format & Strict Clippy** | `cargo fmt --all -- --check` & `cargo clippy --workspace --all-targets -- -D warnings` | Zero-warning lint policy across core, Tauri backend & tests | CI (PR/push) + `verify-all.sh` |
-| **Unit, Property & Fault-Injection Tests** | `cargo test --workspace` | **151 passing tests** (**55** in `flashpulse-core` incl. `proptest` across all **9** modules & `MockDiskRunner` plist fault-injection + **96** in `src-tauri`; 2 physical-disk tests ignored without lab hardware) | CI (`macos-15`) + `verify-all.sh` |
+| **Rust Format & Strict Clippy** | `cargo fmt --all -- --check` & `cargo clippy --workspace --all-targets -- -D warnings` | Zero-warning lint policy across core, Tauri backend & tests on both macOS and Linux | CI (`macos-15` + `ubuntu-latest`) + `verify-all.sh` |
+| **Unit, Property & Fault-Injection Tests** | `cargo test --workspace` | **160+ passing tests** (**66** in `flashpulse-core` incl. `proptest` & macOS `MockDiskRunner` / Linux `MockLinuxDiskRunner` fault-injection + **96** in `src-tauri`; 2 physical-disk tests ignored without lab hardware) | CI (`macos-15` + `ubuntu-latest`) + `verify-all.sh` |
 | **Miri Undefined Behavior Analyzer** | `cargo +nightly miri test -p flashpulse-core` | Strict provenance, `AlignedBuffer` cross-thread drop invariants, zero-UB byte carving & binary signature detection | CI (`ubuntu-latest`) + optional local |
-| **Kani Bounded Model Checking** | `cargo kani -p flashpulse-core` | **18 `#[kani::proof]` harnesses** across `aligned_buffer` (2), `carving` (3), `validation` (3), `worker_fsm` (1), `path_guard` (4), `approval_fsm` (3), `telemetry_math` (1), and `privacy` (1) | CI (`ubuntu-latest`, Kani `0.68.0`) + optional local |
+| **Kani Bounded Model Checking** | `cargo kani -p flashpulse-core` | **20 `#[kani::proof]` harnesses** across `aligned_buffer` (2), `carving` (3), `validation` (5), `worker_fsm` (1), `path_guard` (4), `approval_fsm` (3), `telemetry_math` (1), and `privacy` (1) | CI (`ubuntu-latest`, Kani `0.68.0`) + optional local |
 | **Frontend Diagnostics, Tests & Build** | `npm run check && npm test && npm run build` | `svelte-check` (**0** errors/warnings), Vitest (**10** safety/byte-format specs), Vite production bundle | CI (`ubuntu-latest`) + `verify-all.sh` |
 | **Static Security & PII Hygiene Gate** | Python gate in `verify-all.sh` | Asserts **0** `chmod 666`, **0** `{@html` XSS sinks in `src/`, **0** `Command::new("git")`, **0** home-path leaks, **0** `BrowserMock` in `dist/` | `verify-all.sh` |
 
@@ -256,11 +256,18 @@ npm run tauri dev
 ---
 
 <details>
-<summary>🐧 Linux Open-Source Port Roadmap (~75–80% already cross-platform)</summary>
+<summary>🐧 Linux Support (`#[cfg(target_os = "linux")]`) — Build & Runtime Dependencies</summary>
 
-- **`crates/flashpulse-core`**: 100% OS-agnostic pure Rust (already passes `cargo test`, `Miri`, and `Kani` on `ubuntu-latest` in CI).
-- **UI & Persistence**: Tauri v2, Svelte 5, TypeScript, ECharts, `rusqlite`, `jwalk`/`rayon`, `sysinfo`, `xxhash-rust`, and `sha2` already compile cross-platform.
-- **Remaining OS Adapter (~1–2 weeks):** Implement `LinuxDiskCommandRunner` behind `flashpulse_core::os_traits::DiskCommandRunner` mapping `lsblk -J`, `O_DIRECT`, `mkfs.exfat`, `pkexec`/polkit, `libsecret`/`oo7`, `/sys/block`, and `smartctl -j`. See [ARCHITECTURE.md](ARCHITECTURE.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+The native Linux backend (`src-tauri/`) compiles and runs CI workspace Clippy + tests on `ubuntu-latest`, wired to `crates/flashpulse-core`:
+
+- **Build Dependencies (Ubuntu / Debian):**
+  `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config`
+- **Recommended Runtime Utilities:**
+  - `smartmontools` (`smartctl -j`) for NVMe/SATA SMART register polling
+  - `exfatprogs` (`mkfs.exfat`) + `polkit` (`pkexec`) + `udisks2` (`udisksctl`) for gated Format Lab / eject
+  - `libsecret-tools` (`secret-tool`) for BYOK Advisor keyring storage (`stdin`-only, zero CLI argv secrets)
+  - `gvfs` (`gio trash`) or `trash-cli` (`trash-put`) + `xdg-utils` (`xdg-open`) for safe file trashing and folder reveal
+- **Direct-I/O & Topology Isolation:** Uses `O_DIRECT | O_NOFOLLOW` on physical drives (falling back cleanly to `O_NOFOLLOW` + `posix_fadvise` on `tmpfs`), `lsblk -J` + `findmnt` to block LUKS/LVM/MD/Btrfs boot backing disks, and `/sys/block/mmcblk*/device/` for direct SDHCI CID/CSD inspection. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
 </details>
 

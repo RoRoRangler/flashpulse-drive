@@ -317,6 +317,551 @@ pub fn validate_removable_drive_with_runner<R: DiskCommandRunner>(
     })
 }
 
+/// Abstraction over Linux `lsblk -J` and `findmnt -n -o SOURCE /` for fault-injection testing.
+pub trait LinuxDiskCommandRunner {
+    /// Execute `lsblk -J -b -o ...` and return raw JSON bytes.
+    fn lsblk_json(&self) -> Result<Vec<u8>, String>;
+    /// Execute `findmnt -n -o SOURCE /` and return the root mount source string.
+    fn findmnt_root_source(&self) -> Result<String, String>;
+}
+
+/// Production [`LinuxDiskCommandRunner`] invoking Linux `lsblk` and `findmnt`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemLinuxDiskCommandRunner;
+
+impl LinuxDiskCommandRunner for SystemLinuxDiskCommandRunner {
+    fn lsblk_json(&self) -> Result<Vec<u8>, String> {
+        let output = std::process::Command::new("lsblk")
+            .args([
+                "-J",
+                "-b",
+                "-o",
+                "NAME,KNAME,PKNAME,PATH,TYPE,RM,HOTPLUG,TRAN,RO,SIZE,MOUNTPOINT,MOUNTPOINTS,UUID,PARTUUID,MODEL,VENDOR,FSTYPE",
+            ])
+            .output()
+            .map_err(|e| format!("Failed to invoke lsblk: {e}"))?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(format!("lsblk failed: {stderr}"));
+        }
+
+        Ok(output.stdout)
+    }
+
+    fn findmnt_root_source(&self) -> Result<String, String> {
+        let output = std::process::Command::new("findmnt")
+            .args(["-n", "-o", "SOURCE", "/"])
+            .output()
+            .map_err(|e| format!("Failed to invoke findmnt /: {e}"))?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(format!("findmnt / failed: {stderr}"));
+        }
+
+        let src = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if src.is_empty() {
+            return Err("findmnt / returned empty source".into());
+        }
+        Ok(src)
+    }
+}
+
+fn de_bool_or_int<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match val {
+        Some(serde_json::Value::Bool(b)) => b,
+        Some(serde_json::Value::Number(n)) => n.as_u64().unwrap_or(0) != 0,
+        Some(serde_json::Value::String(s)) => {
+            matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes")
+        }
+        _ => false,
+    })
+}
+
+fn de_opt_u64_or_str<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match val {
+        Some(serde_json::Value::Number(n)) => n.as_u64(),
+        Some(serde_json::Value::String(s)) => s.trim().parse::<u64>().ok(),
+        _ => None,
+    })
+}
+
+/// Typed representation of a block device entry from `lsblk -J -b`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct LsblkDevice {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub kname: Option<String>,
+    #[serde(default)]
+    pub pkname: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(rename = "type", default)]
+    pub dev_type: String,
+    #[serde(default, deserialize_with = "de_bool_or_int")]
+    pub rm: bool,
+    #[serde(default, deserialize_with = "de_bool_or_int")]
+    pub hotplug: bool,
+    #[serde(default)]
+    pub tran: Option<String>,
+    #[serde(default, deserialize_with = "de_bool_or_int")]
+    pub ro: bool,
+    #[serde(default, deserialize_with = "de_opt_u64_or_str")]
+    pub size: Option<u64>,
+    #[serde(default)]
+    pub mountpoint: Option<String>,
+    #[serde(default)]
+    pub mountpoints: Vec<Option<String>>,
+    #[serde(default)]
+    pub uuid: Option<String>,
+    #[serde(default)]
+    pub partuuid: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub vendor: Option<String>,
+    #[serde(default)]
+    pub fstype: Option<String>,
+    #[serde(default)]
+    pub children: Vec<LsblkDevice>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LsblkRoot {
+    blockdevices: Vec<LsblkDevice>,
+}
+
+impl LsblkDevice {
+    /// Canonical `/dev/<name>` path for this entry.
+    pub fn canonical_dev_path(&self) -> String {
+        if let Some(p) = self
+            .path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return p.to_string();
+        }
+        format!("/dev/{}", self.name.trim().trim_start_matches("/dev/"))
+    }
+
+    /// Collect all non-empty mount points reported in either `mountpoint` or `mountpoints`.
+    pub fn all_mounts(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(mp) = self
+            .mountpoint
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            out.push(mp.to_string());
+        }
+        for mp in self.mountpoints.iter().flatten() {
+            let trimmed = mp.trim();
+            if !trimmed.is_empty() && !out.iter().any(|existing| existing == trimmed) {
+                out.push(trimmed.to_string());
+            }
+        }
+        out
+    }
+}
+
+/// Parse raw JSON output from `lsblk -J`.
+pub fn parse_lsblk_blockdevices(bytes: &[u8]) -> Result<Vec<LsblkDevice>, String> {
+    if bytes.is_empty() {
+        return Err("Empty JSON response from lsblk".into());
+    }
+    let root: LsblkRoot =
+        serde_json::from_slice(bytes).map_err(|e| format!("Failed to parse lsblk JSON: {e}"))?;
+    Ok(root.blockdevices)
+}
+
+/// Validate a lexical Linux removable mount point (`/media/...`, `/run/media/<user>/<name>`, or `/mnt/<name>`).
+pub fn validate_linux_lexical_mount(mount_point: &str) -> Result<String, String> {
+    if mount_point.contains('\0') {
+        return Err("Security Violation: Mount point contains null bytes".into());
+    }
+    let trimmed = mount_point.trim();
+    if trimmed.is_empty() {
+        return Err("Mount point cannot be empty".into());
+    }
+    let path = Path::new(trimmed);
+    if !path.is_absolute() {
+        return Err(format!(
+            "Security Violation: Mount point '{}' must be absolute",
+            trimmed
+        ));
+    }
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err("Security Violation: Mount point cannot contain '..' traversal".into());
+    }
+
+    let normalized = trimmed.trim_end_matches('/');
+    let comps: Vec<Component<'_>> = Path::new(normalized).components().collect();
+    let allowed = match (comps.first(), comps.get(1), comps.get(2)) {
+        (Some(Component::RootDir), Some(Component::Normal(top)), Some(_))
+            if *top == "media" || *top == "mnt" =>
+        {
+            comps.len() >= 3
+        }
+        (Some(Component::RootDir), Some(Component::Normal(top)), Some(Component::Normal(sub)))
+            if *top == "run" && *sub == "media" =>
+        {
+            comps.len() >= 5
+        }
+        _ => false,
+    };
+
+    if !allowed {
+        return Err(format!(
+            "Security Violation: Removable mount point '{}' must reside under /media/<vol>, /run/media/<user>/<vol>, or /mnt/<vol>",
+            trimmed
+        ));
+    }
+
+    Ok(normalized.to_string())
+}
+
+#[derive(Debug, Clone)]
+struct FlatLsblkNode<'a> {
+    dev: &'a LsblkDevice,
+    tree_parents: Vec<String>,
+}
+
+fn collect_lsblk_nodes<'a>(
+    nodes: &'a [LsblkDevice],
+    parent_name: Option<&str>,
+    out: &mut std::collections::BTreeMap<String, FlatLsblkNode<'a>>,
+) {
+    for node in nodes {
+        let short = node.name.trim().trim_start_matches("/dev/").to_string();
+        if !short.is_empty() {
+            let entry = out.entry(short).or_insert_with(|| FlatLsblkNode {
+                dev: node,
+                tree_parents: Vec::new(),
+            });
+            if let Some(p) = parent_name {
+                if !entry.tree_parents.iter().any(|existing| existing == p) {
+                    entry.tree_parents.push(p.to_string());
+                }
+            }
+            if let Some(pk) = node
+                .pkname
+                .as_deref()
+                .map(|s| s.trim().trim_start_matches("/dev/"))
+                .filter(|s| !s.is_empty())
+            {
+                if !entry.tree_parents.iter().any(|existing| existing == pk) {
+                    entry.tree_parents.push(pk.to_string());
+                }
+            }
+        }
+        collect_lsblk_nodes(&node.children, Some(node.name.trim()), out);
+    }
+}
+
+fn strip_findmnt_subvolume(source: &str) -> &str {
+    let trimmed = source.trim();
+    match (trimmed.find('['), trimmed.ends_with(']')) {
+        (Some(idx), true) if idx > 0 => &trimmed[..idx],
+        _ => trimmed,
+    }
+}
+
+fn is_system_linux_mount(mp: &str) -> bool {
+    matches!(
+        mp,
+        "/" | "/boot" | "/boot/efi" | "/usr" | "/var" | "/home" | "[SWAP]"
+    ) || mp.starts_with("/boot/")
+}
+
+fn resolve_top_level_disks(
+    start_name: &str,
+    nodes: &std::collections::BTreeMap<String, FlatLsblkNode<'_>>,
+) -> Vec<String> {
+    let mut visited = HashSet::new();
+    let mut stack = vec![start_name.trim().trim_start_matches("/dev/").to_string()];
+    let mut roots = HashSet::new();
+
+    while let Some(curr) = stack.pop() {
+        if !visited.insert(curr.clone()) {
+            continue;
+        }
+        if let Some(entry) = nodes.get(&curr) {
+            if entry.dev.dev_type == "disk" || entry.tree_parents.is_empty() {
+                roots.insert(curr);
+            } else {
+                for p in &entry.tree_parents {
+                    stack.push(p.clone());
+                }
+            }
+        } else {
+            roots.insert(crate::validation::strip_linux_partition_to_whole_disk(
+                &curr,
+            ));
+        }
+    }
+
+    roots.into_iter().collect()
+}
+
+fn subtree_has_system_mount(node: &LsblkDevice) -> bool {
+    if node.all_mounts().iter().any(|m| is_system_linux_mount(m)) {
+        return true;
+    }
+    node.children.iter().any(subtree_has_system_mount)
+}
+
+/// Validate a Linux removable partition using an injectable [`LinuxDiskCommandRunner`].
+///
+/// Enforces:
+/// 1. Strict Linux partition syntax (`validate_linux_partition`).
+/// 2. Boot/system backing disk isolation via `findmnt /` + `lsblk -J` parent graph
+///    (covering LUKS `crypt`, LVM `lvm`, MD RAID `md`, and Btrfs `[/subvol]`).
+/// 3. Non-read-only invariant (`ro == false` on target and parent disk).
+/// 4. Removable or hotplug hardware invariant (`rm || hotplug`).
+/// 5. Mount-point bijection against `/media/*`, `/run/media/*`, or `/mnt/*`.
+pub fn validate_linux_removable_drive_with_runner<R: LinuxDiskCommandRunner>(
+    runner: &R,
+    device_node: &str,
+    canonical_mount_point: Option<&str>,
+) -> Result<ValidatedRemovableDevice, String> {
+    let validated_dev = crate::validation::validate_linux_partition(device_node.trim())?;
+    let lsblk_bytes = runner.lsblk_json()?;
+    let blockdevices = parse_lsblk_blockdevices(&lsblk_bytes)?;
+    let root_source_raw = runner.findmnt_root_source()?;
+    let root_source = strip_findmnt_subvolume(&root_source_raw);
+
+    let mut nodes = std::collections::BTreeMap::new();
+    collect_lsblk_nodes(&blockdevices, None, &mut nodes);
+
+    let mut boot_disks = HashSet::new();
+    let root_short = root_source.trim_start_matches("/dev/");
+    if !root_short.is_empty() {
+        for disk in resolve_top_level_disks(root_short, &nodes) {
+            boot_disks.insert(disk);
+        }
+    }
+    for (name, entry) in &nodes {
+        if entry
+            .dev
+            .all_mounts()
+            .iter()
+            .any(|m| is_system_linux_mount(m))
+        {
+            for disk in resolve_top_level_disks(name, &nodes) {
+                boot_disks.insert(disk);
+            }
+        }
+    }
+    if boot_disks.is_empty() {
+        return Err("Cannot resolve Linux boot backing storage devices".into());
+    }
+
+    let target_short = validated_dev
+        .strip_prefix("/dev/")
+        .unwrap_or(&validated_dev);
+    let target_node = nodes.get(target_short).ok_or_else(|| {
+        format!(
+            "Target device '{}' not found in lsblk topology",
+            validated_dev
+        )
+    })?;
+
+    if target_node.dev.dev_type != "part" {
+        return Err(format!(
+            "Security Firewall Blocked: Target '{}' is type '{}', expected partition",
+            validated_dev, target_node.dev.dev_type
+        ));
+    }
+
+    let parent_disks = resolve_top_level_disks(target_short, &nodes);
+    let primary_parent = parent_disks
+        .first()
+        .cloned()
+        .unwrap_or_else(|| crate::validation::strip_linux_partition_to_whole_disk(target_short));
+
+    for disk in &parent_disks {
+        if boot_disks.contains(disk) {
+            return Err(format!(
+                "Security Firewall Blocked: Device '{}' shares physical disk '{}' with Linux system storage",
+                validated_dev, disk
+            ));
+        }
+        if let Some(parent_entry) = nodes.get(disk) {
+            if parent_entry.dev.ro {
+                return Err(format!(
+                    "Security Firewall Blocked: Parent disk '{}' is marked read-only",
+                    disk
+                ));
+            }
+            if subtree_has_system_mount(parent_entry.dev) {
+                return Err(format!(
+                    "Security Firewall Blocked: Physical disk '{}' hosts a mounted Linux system filesystem",
+                    disk
+                ));
+            }
+        }
+    }
+
+    if target_node.dev.ro {
+        return Err(format!(
+            "Security Firewall Blocked: Target partition '{}' is read-only",
+            validated_dev
+        ));
+    }
+
+    let parent_entry = nodes.get(&primary_parent).map(|e| e.dev);
+    let is_removable = target_node.dev.rm
+        || target_node.dev.hotplug
+        || parent_entry.is_some_and(|p| p.rm || p.hotplug);
+    if !is_removable {
+        let tran = target_node
+            .dev
+            .tran
+            .as_deref()
+            .or_else(|| parent_entry.and_then(|p| p.tran.as_deref()))
+            .unwrap_or("unknown");
+        return Err(format!(
+            "Security Firewall Blocked: Device '{}' is internal/non-removable (tran={}, rm={}, hotplug={})",
+            validated_dev, tran, target_node.dev.rm, target_node.dev.hotplug
+        ));
+    }
+
+    let bus_protocol = target_node
+        .dev
+        .tran
+        .as_deref()
+        .or_else(|| parent_entry.and_then(|p| p.tran.as_deref()))
+        .unwrap_or(if target_short.starts_with("mmcblk") {
+            "mmc"
+        } else {
+            ""
+        })
+        .to_string();
+
+    let lsblk_mounts = target_node.dev.all_mounts();
+    let lsblk_mount_norm = match lsblk_mounts.first() {
+        Some(mp) => Some(validate_linux_lexical_mount(mp)?),
+        None => None,
+    };
+
+    let resolved_mount = match (canonical_mount_point, lsblk_mount_norm) {
+        (Some(expected), Some(_actual)) => {
+            let expected_norm = validate_linux_lexical_mount(expected)?;
+            let mut matched = false;
+            for mp in &lsblk_mounts {
+                if validate_linux_lexical_mount(mp).ok().as_deref() == Some(expected_norm.as_str())
+                {
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched {
+                return Err(format!(
+                    "Security Firewall Blocked: Supplied mount point '{}' does not match lsblk mounts {:?}",
+                    expected_norm, lsblk_mounts
+                ));
+            }
+            Some(expected_norm)
+        }
+        (Some(expected), None) => {
+            let expected_norm = validate_linux_lexical_mount(expected)?;
+            return Err(format!(
+                "Security Firewall Blocked: Supplied mount point '{}' does not match unmounted device '{}'",
+                expected_norm, validated_dev
+            ));
+        }
+        (None, Some(actual)) => Some(actual),
+        (None, None) => None,
+    };
+
+    Ok(ValidatedRemovableDevice {
+        device_node: validated_dev,
+        parent_whole_disk: primary_parent,
+        mount_point: resolved_mount,
+        bus_protocol,
+    })
+}
+
+/// Validate a Linux removable mount point by resolving its backing partition in `lsblk`
+/// and running [`validate_linux_removable_drive_with_runner`].
+pub fn validate_linux_mount_point_with_runner<R: LinuxDiskCommandRunner>(
+    runner: &R,
+    mount_point: &str,
+) -> Result<ValidatedRemovableDevice, String> {
+    let norm = validate_linux_lexical_mount(mount_point)?;
+    let bytes = runner.lsblk_json()?;
+    let blockdevices = parse_lsblk_blockdevices(&bytes)?;
+    let mut nodes = std::collections::BTreeMap::new();
+    collect_lsblk_nodes(&blockdevices, None, &mut nodes);
+
+    let matching_dev = nodes
+        .values()
+        .find(|entry| {
+            entry.dev.dev_type == "part"
+                && entry
+                    .dev
+                    .all_mounts()
+                    .iter()
+                    .any(|m| m.trim_end_matches('/') == norm)
+        })
+        .map(|entry| entry.dev.canonical_dev_path())
+        .ok_or_else(|| {
+            format!(
+                "Security Firewall Blocked: Mount point '{}' is not backed by an active partition",
+                norm
+            )
+        })?;
+
+    validate_linux_removable_drive_with_runner(runner, &matching_dev, Some(&norm))
+}
+
+/// Extract Linux [`crate::approval_fsm::MediaIdentity`] for `device_node` from `lsblk -J -b` output.
+pub fn extract_linux_media_identity_from_lsblk(
+    bytes: &[u8],
+    device_node: &str,
+) -> Result<crate::approval_fsm::MediaIdentity, String> {
+    let device = crate::validation::validate_linux_partition(device_node.trim())?;
+    let blockdevices = parse_lsblk_blockdevices(bytes)?;
+    let mut nodes = std::collections::BTreeMap::new();
+    collect_lsblk_nodes(&blockdevices, None, &mut nodes);
+
+    let short = device.strip_prefix("/dev/").unwrap_or(&device);
+    let entry = nodes
+        .get(short)
+        .ok_or_else(|| format!("Target identifier '{}' missing in lsblk", device))?;
+    let size = entry
+        .dev
+        .size
+        .filter(|n| *n > 0)
+        .ok_or_else(|| "Missing target size".to_string())?;
+    let media_uuid = entry
+        .dev
+        .partuuid
+        .as_deref()
+        .or(entry.dev.uuid.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    Ok(crate::approval_fsm::MediaIdentity {
+        device,
+        size,
+        media_uuid,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -671,5 +1216,327 @@ mod tests {
         assert_eq!(res.parent_whole_disk, "disk4");
         assert_eq!(res.mount_point.as_deref(), Some("/Volumes/SDCARD"));
         assert_eq!(res.bus_protocol, "Secure Digital");
+    }
+
+    struct MockLinuxDiskRunner {
+        lsblk: Result<Vec<u8>, String>,
+        root_source: Result<String, String>,
+    }
+
+    impl MockLinuxDiskRunner {
+        fn new(lsblk_json: &str, root_source: &str) -> Self {
+            Self {
+                lsblk: Ok(lsblk_json.as_bytes().to_vec()),
+                root_source: Ok(root_source.to_string()),
+            }
+        }
+    }
+
+    impl LinuxDiskCommandRunner for MockLinuxDiskRunner {
+        fn lsblk_json(&self) -> Result<Vec<u8>, String> {
+            self.lsblk.clone()
+        }
+
+        fn findmnt_root_source(&self) -> Result<String, String> {
+            self.root_source.clone()
+        }
+    }
+
+    fn sample_linux_topology_json() -> &'static str {
+        r#"{
+  "blockdevices": [
+    {
+      "name": "nvme0n1",
+      "path": "/dev/nvme0n1",
+      "type": "disk",
+      "rm": false,
+      "hotplug": false,
+      "tran": "nvme",
+      "ro": false,
+      "size": 1000204886016,
+      "children": [
+        {
+          "name": "nvme0n1p1",
+          "pkname": "nvme0n1",
+          "path": "/dev/nvme0n1p1",
+          "type": "part",
+          "rm": false,
+          "hotplug": false,
+          "ro": false,
+          "size": 536870912,
+          "mountpoint": "/boot/efi"
+        },
+        {
+          "name": "nvme0n1p2",
+          "pkname": "nvme0n1",
+          "path": "/dev/nvme0n1p2",
+          "type": "part",
+          "rm": false,
+          "hotplug": false,
+          "ro": false,
+          "size": 999666909184,
+          "children": [
+            {
+              "name": "cryptroot",
+              "pkname": "nvme0n1p2",
+              "path": "/dev/mapper/cryptroot",
+              "type": "crypt",
+              "rm": false,
+              "ro": false,
+              "size": 999650131968,
+              "children": [
+                {
+                  "name": "vg0-root",
+                  "pkname": "cryptroot",
+                  "path": "/dev/mapper/vg0-root",
+                  "type": "lvm",
+                  "rm": false,
+                  "ro": false,
+                  "size": 999650131968,
+                  "mountpoints": ["/"]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sda",
+      "path": "/dev/sda",
+      "type": "disk",
+      "rm": 0,
+      "hotplug": 0,
+      "tran": "sata",
+      "ro": 0,
+      "size": 2000398934016,
+      "children": [
+        {
+          "name": "sda1",
+          "pkname": "sda",
+          "path": "/dev/sda1",
+          "type": "part",
+          "rm": 0,
+          "hotplug": 0,
+          "ro": 0,
+          "size": 2000397885440,
+          "mountpoints": ["/mnt/internal-data"]
+        }
+      ]
+    },
+    {
+      "name": "sdb",
+      "path": "/dev/sdb",
+      "type": "disk",
+      "rm": 1,
+      "hotplug": 1,
+      "tran": "usb",
+      "ro": 0,
+      "size": "64000000000",
+      "children": [
+        {
+          "name": "sdb1",
+          "pkname": "sdb",
+          "path": "/dev/sdb1",
+          "type": "part",
+          "rm": "1",
+          "hotplug": true,
+          "tran": "usb",
+          "ro": 0,
+          "size": "63999000000",
+          "partuuid": "11112222-3333-4444-5555-666677778888",
+          "mountpoints": ["/run/media/demo/SDCARD"]
+        }
+      ]
+    },
+    {
+      "name": "mmcblk0",
+      "path": "/dev/mmcblk0",
+      "type": "disk",
+      "rm": false,
+      "hotplug": true,
+      "ro": false,
+      "size": 128000000000,
+      "children": [
+        {
+          "name": "mmcblk0p1",
+          "pkname": "mmcblk0",
+          "path": "/dev/mmcblk0p1",
+          "type": "part",
+          "rm": false,
+          "hotplug": true,
+          "ro": false,
+          "size": 127999000000,
+          "uuid": "AABB-CCDD",
+          "mountpoint": "/media/demo/CAM_SD"
+        }
+      ]
+    },
+    {
+      "name": "sdc",
+      "path": "/dev/sdc",
+      "type": "disk",
+      "rm": true,
+      "hotplug": true,
+      "tran": "usb",
+      "ro": true,
+      "size": 32000000000,
+      "children": [
+        {
+          "name": "sdc1",
+          "pkname": "sdc",
+          "path": "/dev/sdc1",
+          "type": "part",
+          "rm": true,
+          "hotplug": true,
+          "ro": false,
+          "size": 31999000000,
+          "mountpoint": "/media/demo/LOCKED_SD"
+        }
+      ]
+    }
+  ]
+}"#
+    }
+
+    #[test]
+    fn test_linux_blocks_luks_lvm_boot_disk_and_sibling_efi() {
+        let runner = MockLinuxDiskRunner::new(sample_linux_topology_json(), "/dev/mapper/vg0-root");
+        let err = validate_linux_removable_drive_with_runner(&runner, "/dev/nvme0n1p1", None)
+            .expect_err("sibling partition on LUKS+LVM boot disk must be blocked");
+        assert!(err.contains("Linux system storage") || err.contains("nvme0n1"));
+    }
+
+    #[test]
+    fn test_linux_blocks_btrfs_subvolume_boot_disk() {
+        let btrfs = r#"{
+          "blockdevices": [{
+            "name": "sda", "path": "/dev/sda", "type": "disk", "rm": true, "hotplug": true, "tran": "usb", "ro": false, "size": 256000000000,
+            "children": [
+              {"name": "sda1", "pkname": "sda", "path": "/dev/sda1", "type": "part", "rm": true, "hotplug": true, "ro": false, "size": 1000000000, "mountpoint": "/mnt/usb_boot_sibling"},
+              {"name": "sda2", "pkname": "sda", "path": "/dev/sda2", "type": "part", "rm": true, "hotplug": true, "ro": false, "size": 255000000000, "mountpoint": "/"}
+            ]
+          }]
+        }"#;
+        let runner = MockLinuxDiskRunner::new(btrfs, "/dev/sda2[/@]");
+        let err = validate_linux_removable_drive_with_runner(
+            &runner,
+            "/dev/sda1",
+            Some("/mnt/usb_boot_sibling"),
+        )
+        .expect_err("partition on external USB Linux Btrfs boot disk must be blocked");
+        assert!(err.contains("Linux system storage"));
+    }
+
+    #[test]
+    fn test_linux_blocks_internal_non_removable_sata() {
+        let runner = MockLinuxDiskRunner::new(sample_linux_topology_json(), "/dev/mapper/vg0-root");
+        let err = validate_linux_removable_drive_with_runner(
+            &runner,
+            "/dev/sda1",
+            Some("/mnt/internal-data"),
+        )
+        .expect_err("internal non-removable SATA drive must be blocked");
+        assert!(err.contains("internal/non-removable"));
+    }
+
+    #[test]
+    fn test_linux_blocks_read_only_parent_or_partition() {
+        let runner = MockLinuxDiskRunner::new(sample_linux_topology_json(), "/dev/mapper/vg0-root");
+        let err = validate_linux_removable_drive_with_runner(
+            &runner,
+            "/dev/sdc1",
+            Some("/media/demo/LOCKED_SD"),
+        )
+        .expect_err("read-only media must be blocked");
+        assert!(err.contains("read-only"));
+    }
+
+    #[test]
+    fn test_linux_rejects_mount_mismatch_and_runner_failures() {
+        let runner = MockLinuxDiskRunner::new(sample_linux_topology_json(), "/dev/mapper/vg0-root");
+        let err_mismatch = validate_linux_removable_drive_with_runner(
+            &runner,
+            "/dev/sdb1",
+            Some("/media/demo/WRONG"),
+        )
+        .expect_err("mount mismatch must be blocked");
+        assert!(err_mismatch.contains("does not match"));
+
+        let err_lsblk = MockLinuxDiskRunner {
+            lsblk: Err("lsblk crashed".into()),
+            root_source: Ok("/dev/nvme0n1p2".into()),
+        };
+        assert!(validate_linux_removable_drive_with_runner(&err_lsblk, "/dev/sdb1", None).is_err());
+
+        let err_findmnt = MockLinuxDiskRunner {
+            lsblk: Ok(sample_linux_topology_json().as_bytes().to_vec()),
+            root_source: Err("findmnt failed".into()),
+        };
+        assert!(
+            validate_linux_removable_drive_with_runner(&err_findmnt, "/dev/sdb1", None).is_err()
+        );
+    }
+
+    #[test]
+    fn test_linux_accepts_valid_usb_and_mmcblk_and_media_identity() {
+        let runner = MockLinuxDiskRunner::new(sample_linux_topology_json(), "/dev/mapper/vg0-root");
+        let usb = validate_linux_removable_drive_with_runner(
+            &runner,
+            "/dev/sdb1",
+            Some("/run/media/demo/SDCARD"),
+        )
+        .expect("USB partition with int/string flags must pass");
+        assert_eq!(usb.device_node, "/dev/sdb1");
+        assert_eq!(usb.parent_whole_disk, "sdb");
+        assert_eq!(usb.mount_point.as_deref(), Some("/run/media/demo/SDCARD"));
+        assert_eq!(usb.bus_protocol, "usb");
+
+        let mmc = validate_linux_mount_point_with_runner(&runner, "/media/demo/CAM_SD")
+            .expect("mmcblk mount lookup must resolve cleanly");
+        assert_eq!(mmc.device_node, "/dev/mmcblk0p1");
+        assert_eq!(mmc.parent_whole_disk, "mmcblk0");
+        assert_eq!(mmc.bus_protocol, "mmc");
+
+        let media = extract_linux_media_identity_from_lsblk(
+            sample_linux_topology_json().as_bytes(),
+            "/dev/sdb1",
+        )
+        .expect("media identity extraction");
+        assert_eq!(media.size, 63999000000);
+        assert_eq!(
+            media.media_uuid.as_deref(),
+            Some("11112222-3333-4444-5555-666677778888")
+        );
+    }
+
+    #[test]
+    fn test_linux_lexical_mount_policy() {
+        assert!(validate_linux_lexical_mount("/media/demo/SDCARD").is_ok());
+        assert!(validate_linux_lexical_mount("/run/media/demo/SDCARD").is_ok());
+        assert!(validate_linux_lexical_mount("/mnt/usb").is_ok());
+        assert!(validate_linux_lexical_mount("/").is_err());
+        assert!(validate_linux_lexical_mount("/media").is_err());
+        assert!(validate_linux_lexical_mount("/run/media").is_err());
+        assert!(validate_linux_lexical_mount("/run/media/demo").is_err());
+        assert!(validate_linux_lexical_mount("/home/demo").is_err());
+        assert!(validate_linux_lexical_mount("/run/media/demo/../etc").is_err());
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn prop_linux_lexical_mount_never_allows_root_or_traversal(s in ".*") {
+            if s.contains("..") || s.contains('\0') || s == "/" || s == "/home" || s == "/etc" {
+                proptest::prop_assert!(validate_linux_lexical_mount(&s).is_err());
+            }
+            if let Ok(norm) = validate_linux_lexical_mount(&s) {
+                proptest::prop_assert!(
+                    norm.starts_with("/media/")
+                        || norm.starts_with("/run/media/")
+                        || norm.starts_with("/mnt/")
+                );
+                proptest::prop_assert!(!norm.contains(".."));
+            }
+        }
     }
 }

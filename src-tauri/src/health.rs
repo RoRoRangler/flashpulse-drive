@@ -10,16 +10,22 @@ use crate::types::{
     ThermalEstimate, ThermalZone, TrimStatus, VolumeKind,
 };
 
-/// Get path to smartctl binary, checking Homebrew and standard locations
+/// Get path to smartctl binary, checking standard Linux, Homebrew, and macOS locations
 pub fn get_smartctl_bin() -> Option<&'static str> {
     if !crate::security::get_runtime_capabilities().supports_raw_smart {
         return None;
     }
-    if std::path::Path::new("/opt/homebrew/bin/smartctl").exists() {
-        Some("/opt/homebrew/bin/smartctl")
-    } else if std::path::Path::new("/usr/local/bin/smartctl").exists() {
-        Some("/usr/local/bin/smartctl")
-    } else if Command::new("smartctl")
+    for candidate in [
+        "/opt/homebrew/bin/smartctl",
+        "/usr/local/bin/smartctl",
+        "/usr/sbin/smartctl",
+        "/usr/bin/smartctl",
+    ] {
+        if std::path::Path::new(candidate).exists() {
+            return Some(candidate);
+        }
+    }
+    if Command::new("smartctl")
         .arg("--version")
         .output()
         .map(|o| o.status.success())
@@ -36,29 +42,38 @@ pub fn smartctl_available() -> bool {
     get_smartctl_bin().is_some()
 }
 
-/// Automatically install smartmontools via Homebrew if missing
+/// Automatically install smartmontools via Homebrew on macOS or return Linux distro guidance
 pub fn auto_install_smartmontools() -> Result<String> {
     if !crate::security::get_runtime_capabilities().supports_raw_smart {
         anyhow::bail!("SMART utilities are unavailable in this edition");
     }
-    let brew_bin = if std::path::Path::new("/opt/homebrew/bin/brew").exists() {
-        "/opt/homebrew/bin/brew"
-    } else if std::path::Path::new("/usr/local/bin/brew").exists() {
-        "/usr/local/bin/brew"
-    } else {
-        "brew"
-    };
+    #[cfg(target_os = "macos")]
+    {
+        let brew_bin = if std::path::Path::new("/opt/homebrew/bin/brew").exists() {
+            "/opt/homebrew/bin/brew"
+        } else if std::path::Path::new("/usr/local/bin/brew").exists() {
+            "/usr/local/bin/brew"
+        } else {
+            "brew"
+        };
 
-    let output = Command::new(brew_bin)
-        .args(["install", "smartmontools"])
-        .output()
-        .context("Failed to run brew install smartmontools")?;
+        let output = Command::new(brew_bin)
+            .args(["install", "smartmontools"])
+            .output()
+            .context("Failed to run brew install smartmontools")?;
 
-    if output.status.success() {
-        Ok("smartmontools installed successfully via Homebrew".into())
-    } else {
-        let err = String::from_utf8_lossy(&output.stderr);
-        Err(anyhow!("Homebrew install failed: {}", err))
+        if output.status.success() {
+            Ok("smartmontools installed successfully via Homebrew".into())
+        } else {
+            let err = String::from_utf8_lossy(&output.stderr);
+            Err(anyhow!("Homebrew install failed: {}", err))
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err(anyhow!(
+            "Install smartmontools via your distribution package manager (e.g. `sudo apt install smartmontools`, `sudo dnf install smartmontools`, or `sudo pacman -S smartmontools`)."
+        ))
     }
 }
 
@@ -233,6 +248,7 @@ fn get_health_smartctl(device: &str) -> Result<DriveHealth> {
 }
 
 /// Resolve a volume mount point or partition device to its underlying physical disk
+#[cfg(target_os = "macos")]
 pub fn resolve_physical_disk(path_or_dev: &str) -> String {
     let output = Command::new("diskutil")
         .args(["info", path_or_dev])
@@ -276,12 +292,63 @@ pub fn resolve_physical_disk(path_or_dev: &str) -> String {
     path_or_dev.to_string()
 }
 
+#[cfg(target_os = "linux")]
+pub fn resolve_physical_disk(path_or_dev: &str) -> String {
+    let dev_path = if path_or_dev.starts_with("/dev/") {
+        path_or_dev.to_string()
+    } else if let Ok(out) = Command::new("findmnt")
+        .args(["-n", "-o", "SOURCE", "--target", path_or_dev])
+        .output()
+    {
+        let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let clean = raw.split('[').next().unwrap_or(&raw).trim().to_string();
+        if clean.is_empty() {
+            return path_or_dev.to_string();
+        }
+        clean
+    } else {
+        return path_or_dev.to_string();
+    };
+
+    if let Ok(out) = Command::new("lsblk")
+        .args(["-no", "PKNAME", &dev_path])
+        .output()
+    {
+        if out.status.success() {
+            if let Some(pk) = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+            {
+                let whole = flashpulse_core::validation::strip_linux_partition_to_whole_disk(pk);
+                if !whole.is_empty() {
+                    return format!("/dev/{whole}");
+                }
+            }
+        }
+    }
+
+    let whole = flashpulse_core::validation::strip_linux_partition_to_whole_disk(&dev_path);
+    if whole.is_empty() {
+        dev_path
+    } else {
+        format!("/dev/{whole}")
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn resolve_physical_disk(path_or_dev: &str) -> String {
+    path_or_dev.to_string()
+}
+
+#[cfg(any(target_os = "macos", test))]
 fn parse_plist_dict(plist: &str) -> Option<plist::Dictionary> {
     plist::Value::from_reader_xml(plist.as_bytes())
         .ok()
         .and_then(|v| v.into_dictionary())
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub fn extract_plist_string(plist: &str, key: &str) -> Option<String> {
     let dict = parse_plist_dict(plist)?;
     dict.get(key)
@@ -289,23 +356,25 @@ pub fn extract_plist_string(plist: &str, key: &str) -> Option<String> {
         .map(|s| s.trim().to_string())
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub fn extract_plist_integer(plist: &str, key: &str) -> Option<u64> {
     let dict = parse_plist_dict(plist)?;
     dict.get(key).and_then(|v| v.as_unsigned_integer())
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn extract_plist_bool(plist: &str, key: &str) -> Option<bool> {
     let dict = parse_plist_dict(plist)?;
     dict.get(key).and_then(|v| v.as_boolean())
 }
 
-/// Check if host is Apple Silicon (arm64) or Intel x86_64
+/// Check if host is Apple Silicon (macOS arm64)
 pub fn is_apple_silicon_host() -> bool {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         true
     }
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
     {
         if let Ok(out) = Command::new("sysctl")
             .args(["-n", "machdep.cpu.brand_string"])
@@ -316,6 +385,10 @@ pub fn is_apple_silicon_host() -> bool {
         } else {
             false
         }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
     }
 }
 
@@ -343,6 +416,7 @@ pub fn invalidate_protocol_cache(mount_point: Option<&str>) {
 }
 
 /// Inspect an Apple volume's bus protocol, media name, kind, device node, and allocation block size
+#[cfg(target_os = "macos")]
 pub fn inspect_volume_protocol(mount_point: &str) -> VolumeProtocolInfo {
     if let Ok(cache) = PROTOCOL_CACHE.lock() {
         if let Some(cached) = cache.get(mount_point) {
@@ -452,6 +526,131 @@ pub fn inspect_volume_protocol(mount_point: &str) -> VolumeProtocolInfo {
     fallback_res
 }
 
+#[cfg(target_os = "linux")]
+pub fn inspect_volume_protocol(mount_point: &str) -> VolumeProtocolInfo {
+    if let Ok(cache) = PROTOCOL_CACHE.lock() {
+        if let Some(cached) = cache.get(mount_point) {
+            return cached.clone();
+        }
+    }
+
+    let is_internal_root = mount_point == "/";
+    let source_dev = Command::new("findmnt")
+        .args(["-n", "-o", "SOURCE", "--target", mount_point])
+        .output()
+        .ok()
+        .and_then(|o| {
+            if o.status.success() {
+                let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                let clean = s.split('[').next().unwrap_or(&s).trim().to_string();
+                if clean.starts_with("/dev/") {
+                    Some(clean)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        });
+
+    let physical = source_dev
+        .as_deref()
+        .map(resolve_physical_disk)
+        .filter(|d| d.starts_with("/dev/"));
+
+    let mut bus_protocol = None;
+    let mut media_name = None;
+    let mut is_removable = false;
+
+    if let Some(ref phys) = physical {
+        let short = phys.trim_start_matches("/dev/");
+        if let Ok(model) = std::fs::read_to_string(format!("/sys/block/{short}/device/model")) {
+            let m = model.trim().to_string();
+            if !m.is_empty() {
+                media_name = Some(m);
+            }
+        }
+        if let Ok(rem) = std::fs::read_to_string(format!("/sys/block/{short}/removable")) {
+            is_removable = rem.trim() == "1";
+        }
+        if let Ok(out) = Command::new("lsblk")
+            .args(["-J", "-b", "-o", "NAME,TRAN,RM,HOTPLUG,MODEL", phys])
+            .output()
+        {
+            if let Ok(devs) = flashpulse_core::os_traits::parse_lsblk_blockdevices(&out.stdout) {
+                if let Some(d) = devs.first() {
+                    bus_protocol = d.tran.clone();
+                    if media_name.is_none() {
+                        media_name = d.model.clone();
+                    }
+                    is_removable = is_removable || d.rm || d.hotplug;
+                }
+            }
+        }
+        if bus_protocol.is_none() {
+            bus_protocol = if short.starts_with("nvme") {
+                Some("nvme".to_string())
+            } else if short.starts_with("mmcblk") {
+                Some("mmc".to_string())
+            } else {
+                None
+            };
+        }
+    }
+
+    let alloc_block_size = std::ffi::CString::new(mount_point).ok().and_then(|c_path| {
+        let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+        if unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) } == 0 {
+            let stat = unsafe { stat.assume_init() };
+            #[allow(clippy::unnecessary_cast)]
+            Some(stat.f_bsize as u64)
+        } else {
+            None
+        }
+    });
+
+    let short = physical
+        .as_deref()
+        .unwrap_or("")
+        .trim_start_matches("/dev/");
+    let kind = if is_internal_root || (!is_removable && short.starts_with("nvme")) {
+        VolumeKind::Internal
+    } else if short.starts_with("mmcblk") {
+        VolumeKind::SdCard
+    } else if bus_protocol.as_deref() == Some("usb") {
+        VolumeKind::Usb
+    } else if !is_removable {
+        VolumeKind::Internal
+    } else {
+        VolumeKind::External
+    };
+
+    let res = (
+        bus_protocol,
+        media_name.or_else(|| {
+            if is_internal_root {
+                Some("Linux System Storage".into())
+            } else {
+                None
+            }
+        }),
+        kind,
+        source_dev.or(physical),
+        alloc_block_size.or(Some(4096)),
+    );
+
+    if let Ok(mut cache) = PROTOCOL_CACHE.lock() {
+        cache.insert(mount_point.to_string(), res.clone());
+    }
+    res
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn inspect_volume_protocol(_mount_point: &str) -> VolumeProtocolInfo {
+    (None, None, VolumeKind::External, None, None)
+}
+
+#[cfg(any(target_os = "macos", test))]
 fn decode_sd_manufacturer(mid_hex: &str) -> &'static str {
     let clean = mid_hex.trim().trim_start_matches("0x").to_lowercase();
     match clean.as_str() {
@@ -541,7 +740,8 @@ pub fn calculate_factory_age_and_dielectric(
 }
 
 pub fn get_chassis_ambient_temp() -> u8 {
-    // 1. Try reading battery temperature from AppleSmartBattery (in 0.01 deg C)
+    // 1. Try reading battery/chassis temperature on macOS via AppleSmartBattery
+    #[cfg(target_os = "macos")]
     if let Ok(out) = Command::new("ioreg")
         .args(["-r", "-c", "AppleSmartBattery"])
         .output()
@@ -561,10 +761,33 @@ pub fn get_chassis_ambient_temp() -> u8 {
         }
     }
 
+    // Linux sysfs thermal zone ambient baseline (millidegrees Celsius)
+    #[cfg(target_os = "linux")]
+    if let Ok(entries) = std::fs::read_dir("/sys/class/thermal") {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with("thermal_zone") {
+                if let Ok(raw) = std::fs::read_to_string(entry.path().join("temp")) {
+                    if let Ok(milli_c) = raw.trim().parse::<i64>() {
+                        let temp_c = milli_c / 1000;
+                        if (15..=90).contains(&temp_c) {
+                            return temp_c as u8;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // 2. Try reading internal SSD temperature via smartctl as chassis baseline
     if let Some(smartctl_bin) = get_smartctl_bin() {
+        let root_dev = if cfg!(target_os = "macos") {
+            "/dev/disk0".to_string()
+        } else {
+            resolve_physical_disk("/")
+        };
         if let Ok(out) = Command::new(smartctl_bin)
-            .args(["-j", "-a", "/dev/disk0"])
+            .args(["-j", "-a", &root_dev])
             .output()
         {
             if let Ok(json) = serde_json::from_slice::<Value>(&out.stdout) {
@@ -625,6 +848,7 @@ pub fn calculate_thermal_estimate(
     }
 }
 
+#[cfg(target_os = "macos")]
 pub fn get_sd_card_health(device: &str) -> Option<DriveHealth> {
     let clean_dev = device.trim_start_matches("/dev/");
 
@@ -831,6 +1055,110 @@ pub fn get_sd_card_health(device: &str) -> Option<DriveHealth> {
     })
 }
 
+#[cfg(target_os = "linux")]
+pub fn get_sd_card_health(device: &str) -> Option<DriveHealth> {
+    let resolved = resolve_physical_disk(device);
+    let short = resolved.trim_start_matches("/dev/");
+    let is_mmc = short.starts_with("mmcblk");
+    let removable = std::fs::read_to_string(format!("/sys/block/{short}/removable"))
+        .map(|s| s.trim() == "1")
+        .unwrap_or(false);
+
+    let mut is_usb = false;
+    let mut model = std::fs::read_to_string(format!("/sys/block/{short}/device/model"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Removable Flash Media".to_string());
+    let mut total_bytes = std::fs::read_to_string(format!("/sys/block/{short}/size"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|sectors| sectors.saturating_mul(512))
+        .unwrap_or(0);
+
+    if let Ok(out) = Command::new("lsblk")
+        .args([
+            "-J",
+            "-b",
+            "-o",
+            "NAME,TRAN,RM,HOTPLUG,RO,SIZE,MODEL",
+            &resolved,
+        ])
+        .output()
+    {
+        if let Ok(devs) = flashpulse_core::os_traits::parse_lsblk_blockdevices(&out.stdout) {
+            if let Some(d) = devs.first() {
+                if d.tran.as_deref() == Some("usb") {
+                    is_usb = true;
+                }
+                if total_bytes == 0 {
+                    total_bytes = d.size.unwrap_or(0);
+                }
+                if let Some(ref m) = d.model {
+                    let trimmed = m.trim();
+                    if !trimmed.is_empty() {
+                        model = trimmed.to_string();
+                    }
+                }
+            }
+        }
+    }
+
+    if !is_mmc && !(removable && is_usb) {
+        return None;
+    }
+
+    let thermal = calculate_thermal_estimate(is_mmc, is_usb, 0.0);
+    let est_temp = thermal.estimated_celsius;
+    let now_ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+
+    Some(DriveHealth {
+        device: resolved,
+        model,
+        serial: None,
+        firmware: None,
+        capacity_bytes: total_bytes,
+        interface: if is_mmc {
+            DriveInterface::SdCard
+        } else {
+            DriveInterface::Usb
+        },
+        drive_type: if is_mmc {
+            DriveType::SdCard
+        } else {
+            DriveType::FlashMemory
+        },
+        smart_status: SmartStatus::NotSupported,
+        health_score: 95,
+        temperature_celsius: Some(est_temp),
+        power_on_hours: None,
+        power_cycle_count: None,
+        percentage_used: None,
+        available_spare: None,
+        data_written_tb: None,
+        data_read_tb: None,
+        unsafe_shutdowns: None,
+        reallocated_sectors: None,
+        pending_sectors: None,
+        trim_enabled: Some(false),
+        attributes: vec![],
+        warnings: vec![
+            "Standard SD/microSD cards and USB flash drives do not expose SMART registers; monitored via Linux sysfs geometry and thermal estimator.".into(),
+        ],
+        timestamp: now_ts,
+        thermal_estimate: Some(thermal),
+        sd_metadata: None,
+    })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn get_sd_card_health(_device: &str) -> Option<DriveHealth> {
+    None
+}
+
 /// Get health for a specific device (e.g. /dev/disk0 or mount point /)
 pub fn get_health(device: &str) -> Result<DriveHealth> {
     if !crate::security::get_runtime_capabilities().supports_raw_smart {
@@ -855,8 +1183,21 @@ pub fn get_health(device: &str) -> Result<DriveHealth> {
         }
     }
 
-    // 3. Fallback to system_profiler
-    get_health_system_profiler(&resolved)
+    // 3. OS-native hardware telemetry fallback
+    #[cfg(target_os = "macos")]
+    {
+        get_health_system_profiler(&resolved)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        get_health_linux_sysfs(&resolved)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        Err(anyhow!(
+            "Hardware telemetry is unsupported on this platform"
+        ))
+    }
 }
 
 static HEALTH_CACHE: once_cell::sync::Lazy<
@@ -910,7 +1251,8 @@ pub fn get_drive_temperature_cached_or_ambient(device_or_mount: &str) -> f64 {
     get_chassis_ambient_temp() as f64
 }
 
-/// Fallback: parse system_profiler output when smartctl is not available
+/// Fallback: parse system_profiler output when smartctl is not available (macOS)
+#[cfg(target_os = "macos")]
 fn get_health_system_profiler(device: &str) -> Result<DriveHealth> {
     let clean_dev = device.trim_start_matches("/dev/");
     // Try NVMe first, then SATA
@@ -1175,6 +1517,108 @@ fn get_health_system_profiler(device: &str) -> Result<DriveHealth> {
     ))
 }
 
+#[cfg(target_os = "linux")]
+fn read_linux_hwmon_temp_c(sys_block_dir: &str) -> Option<u8> {
+    let hwmon_root = std::path::Path::new(sys_block_dir).join("device/hwmon");
+    let entries = std::fs::read_dir(hwmon_root).ok()?;
+    for entry in entries.flatten() {
+        if let Ok(raw) = std::fs::read_to_string(entry.path().join("temp1_input")) {
+            if let Ok(milli_c) = raw.trim().parse::<i64>() {
+                let c = milli_c / 1000;
+                if (10..=110).contains(&c) {
+                    return Some(c as u8);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn get_health_linux_sysfs(device: &str) -> Result<DriveHealth> {
+    let resolved = resolve_physical_disk(device);
+    let short = resolved.trim_start_matches("/dev/");
+    let sys_dir = format!("/sys/block/{short}");
+    if !std::path::Path::new(&sys_dir).exists() {
+        anyhow::bail!("Block device '{}' not found in /sys/block", resolved);
+    }
+
+    let model = std::fs::read_to_string(format!("{sys_dir}/device/model"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("Linux Block Device ({short})"));
+    let vendor = std::fs::read_to_string(format!("{sys_dir}/device/vendor"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let full_model = match vendor {
+        Some(v) if !model.to_lowercase().contains(&v.to_lowercase()) => format!("{v} {model}"),
+        _ => model,
+    };
+
+    let capacity_bytes = std::fs::read_to_string(format!("{sys_dir}/size"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|sectors| sectors.saturating_mul(512))
+        .unwrap_or(0);
+
+    let rotational = std::fs::read_to_string(format!("{sys_dir}/queue/rotational"))
+        .ok()
+        .map(|s| s.trim() == "1")
+        .unwrap_or(false);
+    let discard_max = std::fs::read_to_string(format!("{sys_dir}/queue/discard_max_bytes"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let temperature_celsius = read_linux_hwmon_temp_c(&sys_dir);
+
+    let interface = if short.starts_with("nvme") {
+        DriveInterface::Nvme
+    } else if short.starts_with("mmcblk") {
+        DriveInterface::SdCard
+    } else {
+        DriveInterface::Sata
+    };
+    let drive_type = if short.starts_with("mmcblk") {
+        DriveType::SdCard
+    } else if rotational {
+        DriveType::Hdd
+    } else {
+        DriveType::Ssd
+    };
+
+    Ok(DriveHealth {
+        device: resolved,
+        model: full_model,
+        serial: None,
+        firmware: None,
+        capacity_bytes,
+        interface,
+        drive_type,
+        smart_status: SmartStatus::NotSupported,
+        health_score: 95,
+        temperature_celsius,
+        power_on_hours: None,
+        power_cycle_count: None,
+        percentage_used: None,
+        available_spare: None,
+        data_written_tb: None,
+        data_read_tb: None,
+        unsafe_shutdowns: None,
+        reallocated_sectors: None,
+        pending_sectors: None,
+        trim_enabled: Some(discard_max > 0),
+        attributes: vec![],
+        warnings: vec![
+            "Linux sysfs storage telemetry active. Install `smartmontools` for full NVMe/ATA SMART register polling.".into(),
+        ],
+        timestamp: chrono::Utc::now().timestamp(),
+        thermal_estimate: None,
+        sd_metadata: None,
+    })
+}
+
 /// Calculate composite health score 0–100 via `flashpulse_core::telemetry_math`.
 fn calculate_health_score(
     smart_status: &SmartStatus,
@@ -1203,7 +1647,8 @@ fn calculate_health_score(
     )
 }
 
-/// Check TRIM status for all drives
+/// Check TRIM / discard support for all drives
+#[cfg(target_os = "macos")]
 pub fn get_trim_status() -> Result<Vec<TrimStatus>> {
     let mut results = Vec::new();
 
@@ -1286,6 +1731,62 @@ pub fn get_trim_status() -> Result<Vec<TrimStatus>> {
     Ok(results)
 }
 
+#[cfg(target_os = "linux")]
+pub fn get_trim_status() -> Result<Vec<TrimStatus>> {
+    let out = Command::new("lsblk")
+        .args(["-J", "-b", "-o", "NAME,PATH,TYPE,ROTA,DISC-MAX"])
+        .output()
+        .context("Failed to run lsblk for TRIM status")?;
+    if !out.status.success() {
+        return Ok(vec![]);
+    }
+    let json: Value = serde_json::from_slice(&out.stdout).context("Invalid lsblk JSON")?;
+    let mut results = Vec::new();
+    for dev in json["blockdevices"].as_array().into_iter().flatten() {
+        if dev["type"].as_str() != Some("disk") {
+            continue;
+        }
+        let name = dev["name"].as_str().unwrap_or("");
+        if name.starts_with("loop") || name.starts_with("ram") {
+            continue;
+        }
+        let path = dev["path"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("/dev/{name}"));
+        let rota = dev["rota"]
+            .as_bool()
+            .unwrap_or_else(|| dev["rota"].as_u64().unwrap_or(0) != 0);
+        let disc_max = dev["disc-max"]
+            .as_u64()
+            .or_else(|| dev["disc-max"].as_str().and_then(|s| s.parse().ok()))
+            .unwrap_or(0);
+        let is_ssd = !rota;
+        let enabled = disc_max > 0;
+        results.push(TrimStatus {
+            device: path,
+            enabled,
+            drive_type: if is_ssd { DriveType::Ssd } else { DriveType::Hdd },
+            is_apple_internal: false,
+            can_enable: is_ssd && !enabled,
+            notes: if !is_ssd {
+                "HDD — TRIM/discard is for SSDs only".into()
+            } else if enabled {
+                "Hardware TRIM/discard supported (`DISC-MAX` > 0). Periodic trim runs via `fstrim.timer`.".into()
+            } else {
+                "TRIM/discard disabled or unsupported by bridge (`DISC-MAX` = 0).".into()
+            },
+        });
+    }
+    Ok(results)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn get_trim_status() -> Result<Vec<TrimStatus>> {
+    Ok(vec![])
+}
+
+#[cfg(target_os = "macos")]
 fn parse_size_str(s: &str) -> u64 {
     // Parse strings like "1 TB", "512.11 GB"
     let parts: Vec<&str> = s.split_whitespace().collect();

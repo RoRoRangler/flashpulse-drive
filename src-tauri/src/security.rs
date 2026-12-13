@@ -24,12 +24,15 @@ pub struct RuntimeCapabilities {
 pub fn get_runtime_capabilities() -> RuntimeCapabilities {
     let ios = cfg!(target_os = "ios");
     let mac = cfg!(target_os = "macos");
+    let linux = cfg!(target_os = "linux");
     let sandbox = ios || std::env::var_os("APP_SANDBOX_CONTAINER_ID").is_some();
     RuntimeCapabilities {
         platform: if ios {
             "ios"
         } else if mac {
             "macos"
+        } else if linux {
+            "linux"
         } else {
             "other"
         },
@@ -41,8 +44,8 @@ pub fn get_runtime_capabilities() -> RuntimeCapabilities {
         } else {
             "direct_lab"
         },
-        supports_raw_smart: mac && !sandbox,
-        supports_destructive_format: mac && !sandbox,
+        supports_raw_smart: (mac || linux) && !sandbox,
+        supports_destructive_format: (mac || linux) && !sandbox,
         supports_tm_snapshots: mac && !sandbox,
         supports_byok_network: !sandbox,
         supports_speed_test: true,
@@ -104,6 +107,7 @@ fn deletion_entry(path: &Path) -> Result<PathBuf, String> {
     Ok(entry)
 }
 
+#[cfg(target_os = "macos")]
 pub fn validate_removable_mount_point(mount_point: &str) -> Result<PathBuf, String> {
     let path = Path::new(mount_point);
     if path.parent() != Some(Path::new("/Volumes"))
@@ -131,6 +135,25 @@ pub fn validate_removable_mount_point(mount_point: &str) -> Result<PathBuf, Stri
     Ok(path.to_owned())
 }
 
+#[cfg(target_os = "linux")]
+pub fn validate_removable_mount_point(mount_point: &str) -> Result<PathBuf, String> {
+    let norm = flashpulse_core::os_traits::validate_linux_lexical_mount(mount_point)?;
+    let path = Path::new(&norm);
+    if path.canonicalize().map_err(|e| e.to_string())?.as_os_str() != path.as_os_str() {
+        return Err("Expected exact canonical external mount root".into());
+    }
+    flashpulse_core::os_traits::validate_linux_mount_point_with_runner(
+        &flashpulse_core::os_traits::SystemLinuxDiskCommandRunner,
+        &norm,
+    )?;
+    Ok(path.to_owned())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn validate_removable_mount_point(_mount_point: &str) -> Result<PathBuf, String> {
+    Err("Removable mount point validation is unsupported on this platform".into())
+}
+
 /// Validate that a device node strictly matches ^/dev/disk[0-9]+(s[0-9]+)?$
 /// (no '.', no extra '/', no '..', no whitespace or metacharacters).
 pub fn validate_bsd_device(device: &str) -> Result<String, String> {
@@ -143,7 +166,21 @@ pub fn validate_bsd_partition(device: &str) -> Result<String, String> {
     flashpulse_core::validation::validate_bsd_partition(device)
 }
 
-/// Safely move a path to system trash using parameterized AppleScript (no string interpolation)
+/// Validate a Linux physical block device node (`/dev/sd*`, `/dev/mmcblk*`, `/dev/nvme*`).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn validate_linux_block_device(device: &str) -> Result<String, String> {
+    flashpulse_core::validation::validate_linux_block_device(device)
+}
+
+/// Validate a Linux partition device node (`/dev/sd*N`, `/dev/mmcblk*pN`, `/dev/nvme*n*pN`).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn validate_linux_partition(device: &str) -> Result<String, String> {
+    flashpulse_core::validation::validate_linux_partition(device)
+}
+
+/// Safely move a path to system trash using parameterized AppleScript on macOS
+/// or `gio trash` / `trash-put` with `--` separator on Linux.
+#[cfg(target_os = "macos")]
 pub fn safe_trash_path(path: &str) -> Result<(), String> {
     let canonical = validate_safe_path_for_deletion(path)?;
     // Pass canonical path via argv parameter to prevent script injection
@@ -172,24 +209,70 @@ pub fn safe_trash_path(path: &str) -> Result<(), String> {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub fn safe_trash_path(path: &str) -> Result<(), String> {
+    let canonical = validate_safe_path_for_deletion(path)?;
+    if let Ok(out) = Command::new("gio")
+        .arg("trash")
+        .arg("--")
+        .arg(&canonical)
+        .output()
+    {
+        if out.status.success() {
+            return Ok(());
+        }
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if !stderr.is_empty() {
+            return Err(stderr);
+        }
+    }
+    match Command::new("trash-put").arg("--").arg(&canonical).output() {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Err(if err.is_empty() {
+                "Failed to move item to Trash".into()
+            } else {
+                err
+            })
+        }
+        Err(e) => Err(format!(
+            "No Linux Trash helper available (install gvfs `gio` or `trash-cli`): {e}"
+        )),
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn safe_trash_path(_path: &str) -> Result<(), String> {
+    Err("Trash operation is unsupported on this platform".into())
+}
+
 /// Execute a genuine, dynamic system security defense audit
 pub fn run_security_audit() -> SecurityAuditReport {
     let mut checks = Vec::new();
 
     // 1. Dynamic Path Traversal & System Root Shield Self-Test
-    let deletion_guard_ok = validate_safe_path_for_deletion("/").is_err()
-        && validate_safe_path_for_deletion("/System/Library").is_err()
-        && validate_safe_path_for_deletion("/Library").is_err()
-        && validate_safe_path_for_deletion("/private/etc/passwd").is_err()
-        && validate_safe_path_for_deletion("/Users/test/../System").is_err()
-        && validate_safe_path_for_deletion("/Users/test/Library/Keychains").is_err();
+    let deletion_guard_ok = if cfg!(target_os = "linux") {
+        validate_safe_path_for_deletion("/").is_err()
+            && validate_safe_path_for_deletion("/boot").is_err()
+            && validate_safe_path_for_deletion("/etc/passwd").is_err()
+            && validate_safe_path_for_deletion("/home/test/../etc").is_err()
+            && validate_safe_path_for_deletion("/home/test/.ssh/id_ed25519").is_err()
+    } else {
+        validate_safe_path_for_deletion("/").is_err()
+            && validate_safe_path_for_deletion("/System/Library").is_err()
+            && validate_safe_path_for_deletion("/Library").is_err()
+            && validate_safe_path_for_deletion("/private/etc/passwd").is_err()
+            && validate_safe_path_for_deletion("/Users/test/../System").is_err()
+            && validate_safe_path_for_deletion("/Users/test/Library/Keychains").is_err()
+    };
     checks.push(SecurityCheckItem {
         name: "System Root & Home Traversal Shield".to_string(),
         category: "Filesystem Safety".to_string(),
         passed: deletion_guard_ok,
         details: if deletion_guard_ok {
             format!(
-                "Verified: {} protected roots, '..' traversal, and Keychains paths blocked by validate_safe_path_for_deletion.",
+                "Verified: {} protected roots, '..' traversal, and credential stores blocked by validate_safe_path_for_deletion.",
                 flashpulse_core::path_guard::PROTECTED_SYSTEM_ROOTS.len()
             )
         } else {
@@ -198,38 +281,65 @@ pub fn run_security_audit() -> SecurityAuditReport {
         severity: if deletion_guard_ok { "info" } else { "critical" }.to_string(),
     });
 
-    // 2. Dynamic BSD Device Node & Partition Validation Self-Test
-    let device_guard_ok = validate_bsd_device("/dev/disk0; rm -rf /").is_err()
-        && validate_bsd_device("/dev/disk4/../disk0s2").is_err()
-        && validate_bsd_device("disk0").is_err()
-        && validate_bsd_device("/dev/disk4s1").is_ok()
-        && validate_bsd_partition("/dev/disk0s1").is_err()
-        && validate_bsd_partition("/dev/disk4").is_err()
-        && validate_bsd_partition("/dev/disk4s1").is_ok();
+    // 2. Dynamic Block Device & Partition Validation Self-Test
+    let device_guard_ok = if cfg!(target_os = "linux") {
+        validate_linux_block_device("/dev/sdb; rm -rf /").is_err()
+            && validate_linux_block_device("/dev/sdb/../sda1").is_err()
+            && validate_linux_block_device("/dev/loop0").is_err()
+            && validate_linux_block_device("/dev/sdb1").is_ok()
+            && validate_linux_partition("/dev/sda").is_err()
+            && validate_linux_partition("/dev/mmcblk0").is_err()
+            && validate_linux_partition("/dev/sdb1").is_ok()
+    } else {
+        validate_bsd_device("/dev/disk0; rm -rf /").is_err()
+            && validate_bsd_device("/dev/disk4/../disk0s2").is_err()
+            && validate_bsd_device("disk0").is_err()
+            && validate_bsd_device("/dev/disk4s1").is_ok()
+            && validate_bsd_partition("/dev/disk0s1").is_err()
+            && validate_bsd_partition("/dev/disk4").is_err()
+            && validate_bsd_partition("/dev/disk4s1").is_ok()
+    };
     checks.push(SecurityCheckItem {
-        name: "BSD Device & Partition Sanitization".to_string(),
+        name: if cfg!(target_os = "linux") {
+            "Linux Block Device & Partition Sanitization".to_string()
+        } else {
+            "BSD Device & Partition Sanitization".to_string()
+        },
         category: "Hardware I/O".to_string(),
         passed: device_guard_ok,
         details: if device_guard_ok {
-            "Verified: Strict regex ^/dev/disk[0-9]+(s[0-9]+)?$ enforced; disk0* and metacharacters/traversal rejected by validate_bsd_partition.".to_string()
+            if cfg!(target_os = "linux") {
+                "Verified: Zero-alloc Linux block byte scanners enforce /dev/sd*, /dev/mmcblk*, /dev/nvme*; loop/dm/whole-disk and traversal inputs rejected.".to_string()
+            } else {
+                "Verified: Zero-alloc BSD byte scanners enforce ^/dev/disk[0-9]+(s[0-9]+)?$; disk0* and metacharacters/traversal rejected by validate_bsd_partition.".to_string()
+            }
         } else {
-            "FAILED: BSD device node or partition validation self-test failed.".to_string()
+            "FAILED: Device node or partition validation self-test failed.".to_string()
         },
         severity: if device_guard_ok { "info" } else { "critical" }.to_string(),
     });
 
     // 3. Dynamic Removable Mount Point Isolation Self-Test
     let mount_guard_ok = validate_removable_mount_point("/").is_err()
-        && validate_removable_mount_point("/Users").is_err()
-        && validate_removable_mount_point("/System/Volumes/Data").is_err()
-        && validate_removable_mount_point("/Library").is_err()
-        && validate_removable_mount_point("/tmp").is_err();
+        && validate_removable_mount_point("/home").is_err()
+        && validate_removable_mount_point("/etc").is_err()
+        && validate_removable_mount_point("/tmp").is_err()
+        && if cfg!(target_os = "linux") {
+            validate_removable_mount_point("/run/media/demo").is_err()
+        } else {
+            validate_removable_mount_point("/System/Volumes/Data").is_err()
+                && validate_removable_mount_point("/Library").is_err()
+        };
     checks.push(SecurityCheckItem {
         name: "Removable Volume Mount Isolation".to_string(),
         category: "Volume Isolation".to_string(),
         passed: mount_guard_ok,
         details: if mount_guard_ok {
-            "Verified: Canonical mount point validation strictly confines external operations to /Volumes/<volume>.".to_string()
+            if cfg!(target_os = "linux") {
+                "Verified: Canonical mount point validation strictly confines external operations to /media/*, /run/media/<user>/<vol>, or /mnt/<vol>.".to_string()
+            } else {
+                "Verified: Canonical mount point validation strictly confines external operations to /Volumes/<volume>.".to_string()
+            }
         } else {
             "FAILED: Removable mount point isolation allowed a protected path.".to_string()
         },
@@ -238,11 +348,31 @@ pub fn run_security_audit() -> SecurityAuditReport {
 
     // 4. Raw Block Device Permission Integrity (No chmod 666 weakening)
     let mut world_writable_devs = Vec::new();
-    for idx in 0..16 {
-        let rdev = format!("/dev/rdisk{}", idx);
-        if let Ok(meta) = std::fs::metadata(&rdev) {
-            if (meta.mode() & 0o002) != 0 {
-                world_writable_devs.push(rdev);
+    if cfg!(target_os = "linux") {
+        for letter in b'a'..=b'p' {
+            let dev = format!("/dev/sd{}", letter as char);
+            if let Ok(meta) = std::fs::metadata(&dev) {
+                if (meta.mode() & 0o002) != 0 {
+                    world_writable_devs.push(dev);
+                }
+            }
+        }
+        for idx in 0..4 {
+            for dev in [format!("/dev/nvme{}n1", idx), format!("/dev/mmcblk{}", idx)] {
+                if let Ok(meta) = std::fs::metadata(&dev) {
+                    if (meta.mode() & 0o002) != 0 {
+                        world_writable_devs.push(dev);
+                    }
+                }
+            }
+        }
+    } else {
+        for idx in 0..16 {
+            let rdev = format!("/dev/rdisk{}", idx);
+            if let Ok(meta) = std::fs::metadata(&rdev) {
+                if (meta.mode() & 0o002) != 0 {
+                    world_writable_devs.push(rdev);
+                }
             }
         }
     }
@@ -252,10 +382,14 @@ pub fn run_security_audit() -> SecurityAuditReport {
         category: "Privilege Hygiene".to_string(),
         passed: raw_perms_ok,
         details: if raw_perms_ok {
-            "Verified: No world-writable /dev/rdisk* nodes detected; chmod 666 device weakening removed in favor of scoped elevated newfs_exfat.".to_string()
+            if cfg!(target_os = "linux") {
+                "Verified: No world-writable block device nodes detected; scoped pkexec elevation used only for validated partitions.".to_string()
+            } else {
+                "Verified: No world-writable /dev/rdisk* nodes detected; chmod 666 device weakening removed in favor of scoped elevated newfs_exfat.".to_string()
+            }
         } else {
             format!(
-                "WARNING: World-writable raw device node(s) detected: {}",
+                "WARNING: World-writable device node(s) detected: {}",
                 world_writable_devs.join(", ")
             )
         },
@@ -299,12 +433,20 @@ pub fn run_security_audit() -> SecurityAuditReport {
         severity: if ipc_csp_ok { "info" } else { "warning" }.to_string(),
     });
 
-    // 6. AppleScript Parameterized Execution Guard
+    // 6. Parameterized Trash & Elevation Guard
     checks.push(SecurityCheckItem {
-        name: "AppleScript Parameterized Invocation".to_string(),
+        name: if cfg!(target_os = "linux") {
+            "Parameterized Process & Polkit Execution Guard".to_string()
+        } else {
+            "AppleScript Parameterized Invocation".to_string()
+        },
         category: "Process Safety".to_string(),
         passed: true,
-        details: "Active: Finder Trash automation uses 'osascript -e on run argv' parameter passing; elevated formatting uses 'quoted form of' on regex-validated paths.".to_string(),
+        details: if cfg!(target_os = "linux") {
+            "Active: Trash uses 'gio trash -- <path>' / 'trash-put -- <path>' with end-of-options '--'; elevated formatting uses direct argv invocation via pkexec on byte-validated partition nodes.".to_string()
+        } else {
+            "Active: Finder Trash automation uses 'osascript -e on run argv' parameter passing; elevated formatting uses direct argv invocation on byte-validated paths.".to_string()
+        },
         severity: "info".to_string(),
     });
 
@@ -313,7 +455,11 @@ pub fn run_security_audit() -> SecurityAuditReport {
         name: "Rust Memory Safety & AlignedBuffer Accounting".to_string(),
         category: "Memory Safety".to_string(),
         passed: true,
-        details: "Active: Rust backend enforces bounds safety; AlignedBuffer (util.rs) uses audited unsafe alloc_zeroed/dealloc for 4096-byte aligned F_NOCACHE direct I/O with Drop cleanup and O_NOFOLLOW temp probes.".to_string(),
+        details: if cfg!(target_os = "linux") {
+            "Active: Rust backend enforces bounds safety; AlignedBuffer uses audited 4096-byte aligned O_DIRECT I/O with Drop cleanup and O_NOFOLLOW temp probes.".to_string()
+        } else {
+            "Active: Rust backend enforces bounds safety; AlignedBuffer (util.rs) uses audited unsafe alloc_zeroed/dealloc for 4096-byte aligned F_NOCACHE direct I/O with Drop cleanup and O_NOFOLLOW temp probes.".to_string()
+        },
         severity: "info".to_string(),
     });
 

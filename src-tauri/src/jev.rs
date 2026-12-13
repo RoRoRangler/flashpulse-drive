@@ -207,9 +207,31 @@ fn get_keychain_key() -> Result<String, String> {
     Err("Key not found in Keychain".to_string())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn get_keychain_key() -> Result<String, String> {
-    Err("Keychain is only supported on macOS".to_string())
+    let output = Command::new("secret-tool")
+        .args([
+            "lookup",
+            "service",
+            JEV_SERVICE_NAME,
+            "account",
+            JEV_ACCOUNT_NAME,
+        ])
+        .output()
+        .map_err(|e| format!("Failed to invoke Linux secret-tool (libsecret): {}", e))?;
+
+    if output.status.success() {
+        let key = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !key.is_empty() {
+            return Ok(key);
+        }
+    }
+    Err("Key not found in libsecret keyring".to_string())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn get_keychain_key() -> Result<String, String> {
+    Err("Secure keyring storage is unsupported on this platform".to_string())
 }
 
 #[cfg(target_os = "macos")]
@@ -248,9 +270,52 @@ fn save_keychain_key(key: &str) -> Result<(), String> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn save_keychain_key(key: &str) -> Result<(), String> {
+    let validated = validate_api_key(key)?;
+
+    // Pass secret via stdin to `secret-tool store` so it NEVER appears in process argv.
+    let mut child = Command::new("secret-tool")
+        .args([
+            "store",
+            "--label=FlashPulse Drive BYOK Key",
+            "service",
+            JEV_SERVICE_NAME,
+            "account",
+            JEV_ACCOUNT_NAME,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| {
+            format!(
+                "Failed to invoke Linux secret-tool (install libsecret-tools): {}",
+                e
+            )
+        })?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(validated.as_bytes())
+            .map_err(|e| format!("Failed to write secret to secret-tool stdin: {}", e))?;
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("Failed to wait for secret-tool: {}", e))?;
+
+    if output.status.success() {
+        Ok(())
+    } else {
+        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        Err(format!("libsecret keyring error: {}", err))
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn save_keychain_key(_key: &str) -> Result<(), String> {
-    Err("Keychain is only supported on macOS".to_string())
+    Err("Secure keyring storage is unsupported on this platform".to_string())
 }
 
 #[cfg(target_os = "macos")]
@@ -274,7 +339,21 @@ fn delete_keychain_key() -> Result<(), String> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn delete_keychain_key() -> Result<(), String> {
+    let _ = Command::new("secret-tool")
+        .args([
+            "clear",
+            "service",
+            JEV_SERVICE_NAME,
+            "account",
+            JEV_ACCOUNT_NAME,
+        ])
+        .output();
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn delete_keychain_key() -> Result<(), String> {
     Ok(())
 }

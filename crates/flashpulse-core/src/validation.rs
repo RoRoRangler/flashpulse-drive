@@ -118,6 +118,175 @@ pub fn validate_bsd_partition(dev: &str) -> Result<String, String> {
     Ok(dev.to_string())
 }
 
+#[inline]
+fn scan_digits(bytes: &[u8], start: usize) -> usize {
+    let mut i = start;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    i
+}
+
+#[inline]
+fn parse_linux_sd_tail(bytes: &[u8], after_prefix: usize) -> (bool, bool) {
+    let mut i = after_prefix;
+    let letter_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_lowercase() && (i - letter_start) < 4 {
+        i += 1;
+    }
+    let letters = i - letter_start;
+    if letters == 0 {
+        return (false, false);
+    }
+    if i == bytes.len() {
+        return (true, false);
+    }
+    // Reject >4 letters if the 5th byte is another lowercase letter
+    if bytes[i].is_ascii_lowercase() {
+        return (false, false);
+    }
+    let part_start = i;
+    let end = scan_digits(bytes, part_start);
+    if end > part_start && end == bytes.len() {
+        (true, true)
+    } else {
+        (false, false)
+    }
+}
+
+#[inline]
+fn parse_linux_indexed_tail(bytes: &[u8], after_prefix: usize) -> (bool, bool) {
+    let i = scan_digits(bytes, after_prefix);
+    if i == after_prefix {
+        return (false, false);
+    }
+    if i == bytes.len() {
+        return (true, false);
+    }
+    if bytes[i] != b'p' {
+        return (false, false);
+    }
+    let part_start = i + 1;
+    let end = scan_digits(bytes, part_start);
+    if end > part_start && end == bytes.len() {
+        (true, true)
+    } else {
+        (false, false)
+    }
+}
+
+#[inline]
+fn parse_linux_nvme_tail(bytes: &[u8], after_prefix: usize) -> (bool, bool) {
+    let ctrl_end = scan_digits(bytes, after_prefix);
+    if ctrl_end == after_prefix || ctrl_end >= bytes.len() || bytes[ctrl_end] != b'n' {
+        return (false, false);
+    }
+    parse_linux_indexed_tail(bytes, ctrl_end + 1)
+}
+
+#[inline]
+fn classify_linux_device_bytes(bytes: &[u8]) -> (bool, bool) {
+    if bytes.starts_with(b"/dev/sd") {
+        parse_linux_sd_tail(bytes, b"/dev/sd".len())
+    } else if bytes.starts_with(b"/dev/mmcblk") {
+        parse_linux_indexed_tail(bytes, b"/dev/mmcblk".len())
+    } else if bytes.starts_with(b"/dev/nvme") {
+        parse_linux_nvme_tail(bytes, b"/dev/nvme".len())
+    } else {
+        (false, false)
+    }
+}
+
+/// Zero-allocation byte-scanner for Linux physical block disks & partitions:
+/// `/dev/sd[a-z]{1,4}[0-9]*`, `/dev/mmcblk[0-9]+(p[0-9]+)?`, or `/dev/nvme[0-9]+n[0-9]+(p[0-9]+)?`.
+pub fn check_linux_block_device_bytes(bytes: &[u8]) -> bool {
+    classify_linux_device_bytes(bytes).0
+}
+
+/// Zero-allocation byte-scanner strictly for Linux removable/NVMe partitions:
+/// `/dev/sd[a-z]{1,4}[0-9]+`, `/dev/mmcblk[0-9]+p[0-9]+`, or `/dev/nvme[0-9]+n[0-9]+p[0-9]+`.
+/// Rejects whole disks, `/dev/loop*`, `/dev/dm-*`, `/dev/md*`, traversal, and metacharacters.
+pub fn check_linux_partition_bytes(bytes: &[u8]) -> bool {
+    let (valid_dev, has_part) = classify_linux_device_bytes(bytes);
+    valid_dev && has_part
+}
+
+/// Validate a Linux block device node (whole disk or partition).
+pub fn validate_linux_block_device(dev: &str) -> Result<String, String> {
+    if dev.is_empty() {
+        return Err("Device identifier cannot be empty".to_string());
+    }
+    if !check_linux_block_device_bytes(dev.as_bytes()) {
+        return Err(format!(
+            "Security Violation: '{}' does not match strict Linux block device pattern (/dev/sd*, /dev/mmcblk*, /dev/nvme*)",
+            dev
+        ));
+    }
+    Ok(dev.to_string())
+}
+
+/// Validate a Linux partition device node (`/dev/sd*N`, `/dev/mmcblk*pN`, `/dev/nvme*n*pN`).
+pub fn validate_linux_partition(dev: &str) -> Result<String, String> {
+    if dev.is_empty() {
+        return Err("Device partition identifier cannot be empty".to_string());
+    }
+    if !check_linux_partition_bytes(dev.as_bytes()) {
+        return Err(format!(
+            "Security Violation: '{}' is not a valid Linux partition device node",
+            dev
+        ));
+    }
+    Ok(dev.to_string())
+}
+
+/// Strip a Linux partition suffix to its whole-disk short identifier
+/// (e.g. `"/dev/sdb1"` -> `"sdb"`, `"/dev/mmcblk0p1"` -> `"mmcblk0"`,
+/// `"/dev/nvme1n1p2"` -> `"nvme1n1"`).
+pub fn strip_linux_partition_to_whole_disk(dev_id: &str) -> String {
+    let trimmed = dev_id.trim().trim_start_matches("/dev/");
+    if let Some(after_sd) = trimmed.strip_prefix("sd") {
+        let letters_len = after_sd
+            .bytes()
+            .take_while(|b| b.is_ascii_lowercase())
+            .count();
+        let rest = &after_sd[letters_len..];
+        if letters_len > 0 && !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
+            return trimmed[..2 + letters_len].to_string();
+        }
+    } else if let Some(rest) = trimmed.strip_prefix("mmcblk") {
+        if let Some(p_pos) = rest.find('p') {
+            let disk_idx = &rest[..p_pos];
+            let part_idx = &rest[p_pos + 1..];
+            if !disk_idx.is_empty()
+                && disk_idx.bytes().all(|b| b.is_ascii_digit())
+                && !part_idx.is_empty()
+                && part_idx.bytes().all(|b| b.is_ascii_digit())
+            {
+                return format!("mmcblk{}", disk_idx);
+            }
+        }
+    } else if let Some(rest) = trimmed.strip_prefix("nvme") {
+        if let Some(n_pos) = rest.find('n') {
+            let ctrl = &rest[..n_pos];
+            let after_n = &rest[n_pos + 1..];
+            if let Some(p_pos) = after_n.find('p') {
+                let ns = &after_n[..p_pos];
+                let part = &after_n[p_pos + 1..];
+                if !ctrl.is_empty()
+                    && ctrl.bytes().all(|b| b.is_ascii_digit())
+                    && !ns.is_empty()
+                    && ns.bytes().all(|b| b.is_ascii_digit())
+                    && !part.is_empty()
+                    && part.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return format!("nvme{}n{}", ctrl, ns);
+                }
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
 fn sanitize_volume_label_buf(bytes: &[u8]) -> ([u8; 11], usize) {
     let mut buf = [0u8; 11];
     let mut len = 0usize;
@@ -463,12 +632,146 @@ mod kani_proofs {
             assert!(part_digits.iter().all(|b| b.is_ascii_digit()));
         }
     }
+
+    #[kani::proof]
+    #[kani::unwind(16)]
+    fn proof_validate_linux_partition_sd_byte_scanner() {
+        let raw: [u8; 8] = kani::any();
+        assert!(!check_linux_partition_bytes(&raw));
+
+        let mut buf = [0u8; 11];
+        buf[..7].copy_from_slice(b"/dev/sd");
+        buf[7] = kani::any();
+        buf[8] = kani::any();
+        buf[9] = kani::any();
+        buf[10] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len >= 7 && len <= 11);
+        let slice = &buf[..len];
+
+        if check_linux_partition_bytes(slice) {
+            assert!(check_linux_block_device_bytes(slice));
+            assert!(slice[7].is_ascii_lowercase());
+            assert!(slice[len - 1].is_ascii_digit());
+            assert!(!slice.contains(&0));
+            assert!(!slice.contains(&b'.'));
+            assert!(!slice.contains(&b';'));
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(20)]
+    fn proof_validate_linux_partition_mmc_nvme_byte_scanner() {
+        let mut mmc = [0u8; 15];
+        mmc[..11].copy_from_slice(b"/dev/mmcblk");
+        mmc[11] = kani::any();
+        mmc[12] = kani::any();
+        mmc[13] = kani::any();
+        mmc[14] = kani::any();
+        let mmc_len: usize = kani::any();
+        kani::assume(mmc_len >= 11 && mmc_len <= 15);
+        let mmc_slice = &mmc[..mmc_len];
+        if check_linux_partition_bytes(mmc_slice) {
+            assert!(check_linux_block_device_bytes(mmc_slice));
+            assert!(mmc_slice[11].is_ascii_digit());
+            assert!(mmc_slice[mmc_len - 1].is_ascii_digit());
+            assert!(mmc_slice[11..].contains(&b'p'));
+        }
+
+        let mut nvme = [0u8; 15];
+        nvme[..9].copy_from_slice(b"/dev/nvme");
+        nvme[9] = kani::any();
+        nvme[10] = kani::any();
+        nvme[11] = kani::any();
+        nvme[12] = kani::any();
+        nvme[13] = kani::any();
+        nvme[14] = kani::any();
+        let nvme_len: usize = kani::any();
+        kani::assume(nvme_len >= 9 && nvme_len <= 15);
+        let nvme_slice = &nvme[..nvme_len];
+        if check_linux_partition_bytes(nvme_slice) {
+            assert!(check_linux_block_device_bytes(nvme_slice));
+            assert!(nvme_slice[9].is_ascii_digit());
+            assert!(nvme_slice[nvme_len - 1].is_ascii_digit());
+            assert!(nvme_slice[9..].contains(&b'n'));
+            assert!(nvme_slice[9..].contains(&b'p'));
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn test_linux_device_and_partition_validators() {
+        assert_eq!(
+            validate_linux_block_device("/dev/sdb"),
+            Ok("/dev/sdb".into())
+        );
+        assert_eq!(
+            validate_linux_block_device("/dev/sdb1"),
+            Ok("/dev/sdb1".into())
+        );
+        assert_eq!(
+            validate_linux_block_device("/dev/mmcblk0"),
+            Ok("/dev/mmcblk0".into())
+        );
+        assert_eq!(
+            validate_linux_block_device("/dev/mmcblk0p1"),
+            Ok("/dev/mmcblk0p1".into())
+        );
+        assert_eq!(
+            validate_linux_block_device("/dev/nvme0n1"),
+            Ok("/dev/nvme0n1".into())
+        );
+        assert_eq!(
+            validate_linux_block_device("/dev/nvme0n1p2"),
+            Ok("/dev/nvme0n1p2".into())
+        );
+
+        // Reject virtual, loop, whole-disk partitions, and traversal
+        assert!(validate_linux_block_device("").is_err());
+        assert!(validate_linux_block_device("sdb").is_err());
+        assert!(validate_linux_block_device("/dev/loop0").is_err());
+        assert!(validate_linux_block_device("/dev/dm-0").is_err());
+        assert!(validate_linux_block_device("/dev/md0").is_err());
+        assert!(validate_linux_block_device("/dev/sdb; rm -rf /").is_err());
+        assert!(validate_linux_block_device("/dev/sdb/../sda1").is_err());
+        assert!(validate_linux_block_device("/dev/sdaaaaa1").is_err());
+
+        assert_eq!(
+            validate_linux_partition("/dev/sdb1"),
+            Ok("/dev/sdb1".into())
+        );
+        assert_eq!(
+            validate_linux_partition("/dev/mmcblk1p2"),
+            Ok("/dev/mmcblk1p2".into())
+        );
+        assert_eq!(
+            validate_linux_partition("/dev/nvme1n1p3"),
+            Ok("/dev/nvme1n1p3".into())
+        );
+
+        assert!(validate_linux_partition("/dev/sda").is_err());
+        assert!(validate_linux_partition("/dev/mmcblk0").is_err());
+        assert!(validate_linux_partition("/dev/nvme0n1").is_err());
+        assert!(validate_linux_partition("/dev/loop0p1").is_err());
+        assert!(validate_linux_partition("/dev/sdb1\0").is_err());
+
+        assert_eq!(strip_linux_partition_to_whole_disk("/dev/sdb1"), "sdb");
+        assert_eq!(strip_linux_partition_to_whole_disk("sdb1"), "sdb");
+        assert_eq!(
+            strip_linux_partition_to_whole_disk("/dev/mmcblk0p1"),
+            "mmcblk0"
+        );
+        assert_eq!(
+            strip_linux_partition_to_whole_disk("/dev/nvme1n1p2"),
+            "nvme1n1"
+        );
+        assert_eq!(strip_linux_partition_to_whole_disk("/dev/sda"), "sda");
+    }
 
     #[test]
     fn test_bsd_device_and_partition_validators() {
@@ -591,6 +894,28 @@ mod tests {
                 prop_assert!(valid.contains('s'));
                 prop_assert!(!valid.starts_with("/dev/disk0s"));
                 prop_assert_ne!(valid, "/dev/disk0");
+            }
+        }
+
+        #[test]
+        fn prop_validate_linux_partition_never_accepts_dangerous(s in ".*") {
+            let trimmed_check = s.contains("..")
+                || s.contains(';')
+                || s.contains('\n')
+                || s.contains('\0')
+                || s.starts_with("/dev/loop")
+                || s.starts_with("/dev/dm-")
+                || s.starts_with("/dev/md");
+            if trimmed_check {
+                prop_assert!(validate_linux_partition(&s).is_err());
+            }
+            if let Ok(valid) = validate_linux_partition(&s) {
+                prop_assert!(validate_linux_block_device(&valid).is_ok());
+                prop_assert!(valid.starts_with("/dev/"));
+                prop_assert!(valid.as_bytes().last().is_some_and(u8::is_ascii_digit));
+                let whole = strip_linux_partition_to_whole_disk(&valid);
+                prop_assert!(!whole.is_empty());
+                prop_assert_ne!(format!("/dev/{whole}"), valid);
             }
         }
 

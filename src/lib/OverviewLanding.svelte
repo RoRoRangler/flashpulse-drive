@@ -152,7 +152,7 @@
       <div class="quick-hero-top">
         <div>
           <h1 class="quick-hero-heading">1-Click Speed Test</h1>
-          <p class="quick-hero-lead">Test real physical drive speed, check SSD &amp; SD card health, see what's using space, and recover lost files — 100% offline {$capabilities?.platform === "ios" ? "on your iPhone or iPad." : "on your Mac."}</p>
+          <p class="quick-hero-lead">Test real physical drive speed, check SSD &amp; SD card health, see what's using space, and recover lost files — 100% offline {$capabilities?.platform === "ios" ? "on your iPhone or iPad." : $capabilities?.platform === "linux" ? "on Linux." : "on your Mac."}</p>
         </div>
         {#if volume}
           <span class="selected-drive-pill">

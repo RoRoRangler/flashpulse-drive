@@ -102,21 +102,21 @@ Building this codebase taught us concrete lessons that textbooks rarely mention:
 
 ---
 
-## 5. Complete Verification Inventory (`18` Kani Proofs Across `8` Modules + `proptest` + `Miri`)
+## 5. Complete Verification Inventory (`20` Kani Proofs Across `8` Modules + `proptest` + `Miri`)
 
 Every `#[kani::proof]` in [`crates/flashpulse-core`](../crates/flashpulse-core/src/lib.rs) runs in `.github/workflows/ci.yml` (`Kani 0.68.0` on `ubuntu-latest`):
 
-| Core Module | Tier | Kani Proofs (`18` Total) | Exact Invariant Proved | Paired `proptest` / `Miri` Coverage |
+| Core Module | Tier | Kani Proofs (`20` Total) | Exact Invariant Proved | Paired `proptest` / `Miri` Coverage |
 | :--- | :--- | :---: | :--- | :--- |
 | [`aligned_buffer.rs`](../crates/flashpulse-core/src/aligned_buffer.rs) | **Security / Memory** | **2** | Exact-layout 4096-byte aligned alloc/drop; zero-size `PageAlignedMarker` non-null/aligned safety; overflow rejection. | `proptest` sizes/fills + cross-thread `Send`/`Drop` under **Miri**. |
 | [`approval_fsm.rs`](../crates/flashpulse-core/src/approval_fsm.rs) | **Security-Critical** | **3** | Generic single-use `slot.take()` non-replay, 60s TTL, and scope/UUID binding (`consume_approval_generic`); `guarded_format` 3× revalidation ordering; total `sample_block_index`. | `proptest` over arbitrary `(u64, u64)` + single-use property fuzzing. |
-| [`path_guard.rs`](../crates/flashpulse-core/src/path_guard.rs) | **Security-Critical** | **4** | Blocks `\0`, relative paths, and `..` traversal; blocks `/System/<any_2_ascii>` & all $65{,}536$ ASCII case combinations of `Library/Keychains`; recovery filenames strictly flat & safe. | 2 `proptest` suites + 17-root/14-prefix determinism tests. |
-| [`validation.rs`](../crates/flashpulse-core/src/validation.rs) | **Security-Critical** | **3** | Zero-alloc byte scanner `check_bsd_partition_bytes` blocks `disk0*`, whole disks, and metacharacters; `validate_cluster_size_kb_value` returns `16..=4096` power-of-two; `sanitize_volume_label_buf` outputs `1..=11` ASCII `[A-Z0-9_-]`. | 5 `proptest` suites (SSRF IPs, header-injection keys, BSD partitions, labels). |
+| [`path_guard.rs`](../crates/flashpulse-core/src/path_guard.rs) | **Security-Critical** | **4** | Blocks `\0`, relative paths, and `..` traversal; blocks `/System/<any_2_ascii>`, all $65{,}536$ ASCII case combinations of `Library/Keychains`, and Linux `.ssh`/`.gnupg`/`.local/share/keyrings`; recovery filenames strictly flat & safe. | 2 `proptest` suites + macOS & Linux root/prefix determinism tests. |
+| [`validation.rs`](../crates/flashpulse-core/src/validation.rs) | **Security-Critical** | **5** | Zero-alloc byte scanners `check_bsd_partition_bytes` & `check_linux_partition_bytes` (`/dev/sd*N`, `/dev/mmcblk*pN`, `/dev/nvme*n*pN`) block `disk0*`, whole disks, `loop`/`dm-*`, and metacharacters; `validate_cluster_size_kb_value` returns `16..=4096` power-of-two; `sanitize_volume_label_buf` outputs `1..=11` ASCII `[A-Z0-9_-]`. | 6 `proptest` suites (SSRF IPs, header-injection keys, BSD & Linux partitions, labels). |
 | [`privacy.rs`](../crates/flashpulse-core/src/privacy.rs) | **Security / Privacy** | **1** | `key_preview_plan` never exposes full keys or short secrets (`len <= 8 => FullyMasked`, `len >= 9 => exposed < len`). | 2 `proptest` suites (`sanitize_json_secrets` + masked preview safety). |
 | [`worker_fsm.rs`](../crates/flashpulse-core/src/worker_fsm.rs) | **Concurrency / Integrity** | **1** | Monotonic run IDs; stale worker ID `< active` cannot finish/clobber newer run; `u64::MAX` exhaustion preserves active state. | 25x multithreaded barrier tests + `proptest` thermal monotonicity. |
 | [`carving.rs`](../crates/flashpulse-core/src/carving.rs) | **Integrity / Parsing** | **3** | `compute_crc7` always `<= 0x7F`; pattern round-trip & corruption count. | `proptest` arbitrary bytes, 25+ container signatures (`detect_signature_from_bytes`), & injected JPEGs under **Miri**. |
 | [`telemetry_math.rs`](../crates/flashpulse-core/src/telemetry_math.rs) | **Defensive Resilience** | **1** | Composite health score total (`0..=100`, `Failed => 0`, critical warning `=> 5`) without `i64 -> i32` overflow. | 4 `proptest` suites (health score, Arrhenius monotonicity & `NaN`/`±Inf`, factory bounds, thermal saturation). |
-| [`os_traits.rs`](../crates/flashpulse-core/src/os_traits.rs) | **Security-Critical** | — | Trait seam decoupling `diskutil info -plist` from removable-drive firewall policy. | 7 `MockDiskRunner` fault-injection tests + 2 `proptest` generated APFS plist suites. |
+| [`os_traits.rs`](../crates/flashpulse-core/src/os_traits.rs) | **Security-Critical** | — | Trait seams decoupling `diskutil info -plist` (`macOS`) and `lsblk -J`/`findmnt` (`Linux`) from removable-drive firewall policy. | `MockDiskRunner` (7 macOS) & `MockLinuxDiskRunner` (7 Linux LUKS/LVM/Btrfs/MMC) fault-injection tests + 3 `proptest` suites. |
 
 ---
 

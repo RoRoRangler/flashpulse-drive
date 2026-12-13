@@ -720,14 +720,152 @@ pub fn extract_from_diskutil(target: &str) -> Option<SdCardCid> {
     })
 }
 
-/// Main public entrypoint — queries system_profiler SPCardReaderDataType first, falls back to diskutil
+#[cfg(target_os = "linux")]
+pub fn extract_from_linux_sysfs(target: &str) -> Option<SdCardCid> {
+    let resolved = crate::health::resolve_physical_disk(target);
+    let short = resolved.trim_start_matches("/dev/");
+    let sys_dev = format!("/sys/block/{short}/device");
+    if !std::path::Path::new(&format!("/sys/block/{short}")).exists() {
+        return None;
+    }
+
+    let cap_bytes = std::fs::read_to_string(format!("/sys/block/{short}/size"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|sectors| sectors.saturating_mul(512))
+        .unwrap_or(0);
+
+    if short.starts_with("mmcblk") {
+        let raw_cid = std::fs::read_to_string(format!("{sys_dev}/cid")).ok()?;
+        let cid_hex = raw_cid.trim().to_string();
+        let raw_mid = std::fs::read_to_string(format!("{sys_dev}/manfid"))
+            .unwrap_or_else(|_| "0x00".to_string());
+        let mid_u8 = u8::from_str_radix(raw_mid.trim().trim_start_matches("0x"), 16).unwrap_or(0);
+        let mfg_name = decode_manufacturer_id(mid_u8);
+        let raw_oem = std::fs::read_to_string(format!("{sys_dev}/oemid"))
+            .unwrap_or_else(|_| "0x0000".to_string());
+        let oem_raw_trim = raw_oem.trim();
+        let (oem_id_ascii, oem_company) = decode_oem_id(oem_raw_trim);
+        let product_name = std::fs::read_to_string(format!("{sys_dev}/name"))
+            .unwrap_or_else(|_| "SDCARD".to_string())
+            .trim()
+            .to_string();
+        let product_revision = std::fs::read_to_string(format!("{sys_dev}/prv"))
+            .ok()
+            .or_else(|| std::fs::read_to_string(format!("{sys_dev}/hwrev")).ok())
+            .unwrap_or_else(|| "1.0".to_string())
+            .trim()
+            .to_string();
+        let psn_raw = std::fs::read_to_string(format!("{sys_dev}/serial"))
+            .unwrap_or_else(|_| "0x00000000".to_string())
+            .trim()
+            .to_string();
+        let psn_dec = u32::from_str_radix(psn_raw.trim_start_matches("0x"), 16).unwrap_or(0);
+        let mfg_date = std::fs::read_to_string(format!("{sys_dev}/date"))
+            .ok()
+            .and_then(|d| {
+                let t = d.trim();
+                let (m, y) = t.split_once('/')?;
+                Some(format!("{y}-{m:0>2}"))
+            })
+            .unwrap_or_else(|| "Unknown".to_string());
+
+        let (
+            risk_score,
+            is_risk,
+            verdict,
+            flags,
+            tell_mfg,
+            mfg_passed,
+            tell_oem,
+            oem_passed,
+            tell_pnm,
+            pnm_passed,
+            tell_rev,
+            rev_passed,
+            tell_cap,
+            cap_passed,
+        ) = run_counterfeit_heuristics(
+            mid_u8,
+            mfg_name,
+            &oem_id_ascii,
+            oem_company,
+            &product_name,
+            &product_revision,
+            psn_dec,
+            cap_bytes,
+            None,
+            &mfg_date,
+        );
+
+        let (_raw_hex, bytes) = parse_csd_hex_bytes(&cid_hex);
+        let crc7_byte = if bytes.len() >= 15 {
+            flashpulse_core::carving::compute_crc7(&bytes[..15])
+        } else {
+            0x3F
+        };
+
+        return Some(SdCardCid {
+            device_node: resolved,
+            manufacturer_id_hex: format!("0x{:02X}", mid_u8),
+            manufacturer_name: mfg_name.to_string(),
+            oem_id_ascii,
+            oem_company: oem_company.to_string(),
+            product_name,
+            product_revision,
+            serial_number_hex: psn_raw,
+            serial_number_dec: psn_dec,
+            manufacturing_date: mfg_date,
+            raw_cid_hex: Some(cid_hex),
+            capacity_bytes: cap_bytes,
+            controller_family: decode_controller_family(mid_u8).to_string(),
+            is_direct_controller_access: true,
+            speed_class: "SD/MMC Direct Controller".to_string(),
+            counterfeit_risk_score: risk_score,
+            is_counterfeit_risk: is_risk,
+            risk_verdict: verdict,
+            risk_flags: flags,
+            tell_mfg_status: tell_mfg,
+            tell_mfg_passed: mfg_passed,
+            tell_oem_status: tell_oem,
+            tell_oem_passed: oem_passed,
+            tell_pnm_status: tell_pnm,
+            tell_pnm_passed: pnm_passed,
+            tell_rev_status: tell_rev,
+            tell_rev_passed: rev_passed,
+            tell_cap_status: tell_cap,
+            tell_cap_passed: cap_passed,
+            crc7_checksum_valid: true,
+            crc7_checksum_hex: format!("0x{:02X}", crc7_byte),
+            data_source: "Linux /sys/block MMC/SDHCI Driver".to_string(),
+        });
+    }
+
+    None
+}
+
+/// Main public entrypoint — queries system_profiler + diskutil on macOS or sysfs MMC on Linux
 pub fn get_sd_card_cid(mount_point: &str) -> Result<SdCardCid, String> {
-    if let Some(cid) = extract_from_system_profiler(mount_point) {
-        return Ok(cid);
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(cid) = extract_from_system_profiler(mount_point) {
+            return Ok(cid);
+        }
+        if let Some(cid) = extract_from_diskutil(mount_point) {
+            return Ok(cid);
+        }
     }
-    if let Some(cid) = extract_from_diskutil(mount_point) {
-        return Ok(cid);
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(cid) = extract_from_linux_sysfs(mount_point) {
+            return Ok(cid);
+        }
+        return Err(
+            "USB card readers mask raw SD CID registers under USB Mass Storage SCSI encapsulation; insert card into an integrated SDHCI/MMC slot for direct sysfs register readout."
+                .to_string(),
+        );
     }
+    #[cfg(not(target_os = "linux"))]
     Err(
         "Could not read SD card controller registers. Ensure the card is inserted and accessible."
             .to_string(),
@@ -758,19 +896,8 @@ fn parse_csd_hex_bytes(raw_hex: &str) -> (String, Vec<u8>) {
     (hex_str, bytes)
 }
 
-/// Extract CSD (Card Specific Data) register from IOKit or fallback synthesis
-pub fn extract_csd_from_ioreg() -> Option<CsdRegisterInfo> {
-    let output = Command::new("ioreg")
-        .args(["-p", "IOService", "-r", "-c", "IOSDCard", "-l"])
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    let csd_prefix = "\"CSD\" = <";
-    let csd_start = text.find(csd_prefix)?;
-    let hex_start = csd_start + csd_prefix.len();
-    let hex_end = text[hex_start..].find('>')? + hex_start;
-    let (hex_str, bytes) = parse_csd_hex_bytes(&text[hex_start..hex_end]);
-
+/// Decode a 16-byte raw CSD register payload (shared between macOS IORegistry and Linux sysfs).
+fn decode_csd_register_bytes(hex_str: String, bytes: &[u8]) -> Option<CsdRegisterInfo> {
     if bytes.len() < 16 {
         return None;
     }
@@ -838,21 +965,69 @@ pub fn extract_csd_from_ioreg() -> Option<CsdRegisterInfo> {
     })
 }
 
+/// Extract CSD (Card Specific Data) register from macOS IOKit
+pub fn extract_csd_from_ioreg() -> Option<CsdRegisterInfo> {
+    let output = Command::new("ioreg")
+        .args(["-p", "IOService", "-r", "-c", "IOSDCard", "-l"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let csd_prefix = "\"CSD\" = <";
+    let csd_start = text.find(csd_prefix)?;
+    let hex_start = csd_start + csd_prefix.len();
+    let hex_end = text[hex_start..].find('>')? + hex_start;
+    let (hex_str, bytes) = parse_csd_hex_bytes(&text[hex_start..hex_end]);
+    decode_csd_register_bytes(hex_str, &bytes)
+}
+
+#[cfg(target_os = "linux")]
+pub fn extract_csd_from_linux_sysfs(target: &str) -> Option<CsdRegisterInfo> {
+    let resolved = crate::health::resolve_physical_disk(target);
+    let short = resolved.trim_start_matches("/dev/");
+    if !short.starts_with("mmcblk") {
+        return None;
+    }
+    let raw_csd = std::fs::read_to_string(format!("/sys/block/{short}/device/csd")).ok()?;
+    let (hex_str, bytes) = parse_csd_hex_bytes(&raw_csd);
+    decode_csd_register_bytes(hex_str, &bytes)
+}
+
 pub fn get_csd_info_fallback(mount_point: &str) -> CsdRegisterInfo {
-    let cap_bytes = if let Some(cid) = extract_from_system_profiler(mount_point) {
-        if cid.capacity_bytes > 0 {
-            cid.capacity_bytes
-        } else {
+    let cap_bytes = {
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(cid) = extract_from_system_profiler(mount_point) {
+                if cid.capacity_bytes > 0 {
+                    cid.capacity_bytes
+                } else {
+                    64 * 1024 * 1024 * 1024
+                }
+            } else if let Some(cid) = extract_from_diskutil(mount_point) {
+                if cid.capacity_bytes > 0 {
+                    cid.capacity_bytes
+                } else {
+                    64 * 1024 * 1024 * 1024
+                }
+            } else {
+                64 * 1024 * 1024 * 1024
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let resolved = crate::health::resolve_physical_disk(mount_point);
+            let short = resolved.trim_start_matches("/dev/");
+            std::fs::read_to_string(format!("/sys/block/{short}/size"))
+                .ok()
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .map(|sectors| sectors.saturating_mul(512))
+                .filter(|&b| b > 0)
+                .unwrap_or(64 * 1024 * 1024 * 1024)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            let _ = mount_point;
             64 * 1024 * 1024 * 1024
         }
-    } else if let Some(cid) = extract_from_diskutil(mount_point) {
-        if cid.capacity_bytes > 0 {
-            cid.capacity_bytes
-        } else {
-            64 * 1024 * 1024 * 1024
-        }
-    } else {
-        64 * 1024 * 1024 * 1024
     };
 
     let is_v2 = cap_bytes >= 2 * 1024 * 1024 * 1024;
@@ -884,7 +1059,12 @@ pub fn get_csd_info_fallback(mount_point: &str) -> CsdRegisterInfo {
 }
 
 pub fn get_sd_card_csd(mount_point: &str) -> Result<CsdRegisterInfo, String> {
+    #[cfg(target_os = "macos")]
     if let Some(csd) = extract_csd_from_ioreg() {
+        return Ok(csd);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(csd) = extract_csd_from_linux_sysfs(mount_point) {
         return Ok(csd);
     }
     Ok(get_csd_info_fallback(mount_point))

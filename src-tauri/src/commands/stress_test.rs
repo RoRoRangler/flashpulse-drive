@@ -3,12 +3,11 @@
 // real-time telemetry streaming, buffer dropout/stall detection, thermal degradation profiling,
 // and bit-exact data integrity verification.
 
-use crate::commands::util::disable_os_cache;
+use crate::commands::util::{disable_os_cache, open_new_direct_nofollow};
 use crate::types::{StressTestConfig, StressTestSample, StressTestStatus, StressTestSummary};
+use flashpulse_core::AlignedBuffer;
 use once_cell::sync::Lazy;
-use std::fs::OpenOptions;
 use std::io::{Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -34,20 +33,11 @@ fn open_stress_test_stage_file(
     mount_point: &str,
     run_id: u64,
 ) -> std::io::Result<(PathBuf, std::fs::File)> {
-    let open_new = |p: &PathBuf| {
-        OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(p)
-    };
-
     if mount_point != "/" && !mount_point.starts_with("/System") {
         let canonical_dir = crate::security::validate_removable_mount_point(mount_point)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e))?;
         let candidate = canonical_dir.join(unique_stress_test_filename(run_id));
-        let f = open_new(&candidate).map_err(|e| {
+        let f = open_new_direct_nofollow(&candidate).map_err(|e| {
             std::io::Error::new(
                 e.kind(),
                 format!(
@@ -60,7 +50,7 @@ fn open_stress_test_stage_file(
     }
 
     let fallback = std::env::temp_dir().join(unique_stress_test_filename(run_id));
-    let f = open_new(&fallback)?;
+    let f = open_new_direct_nofollow(&fallback)?;
     Ok((fallback, f))
 }
 
@@ -378,11 +368,13 @@ fn run_stress_test_worker(
                     }
                 }
 
-                // Deterministic unique sequence seed for this exact chunk
+                // Deterministic unique sequence seed for this exact chunk (copy into page-aligned DMA buffer)
                 let chunk_seq = ((round_number as u64) * 100_000)
                     + ((stage_idx as u64) * 10_000)
                     + (chunk_idx as u64);
-                let chunk_data = generate_pattern_block(chunk_size, chunk_seq);
+                let pattern = generate_pattern_block(chunk_size, chunk_seq);
+                let mut aligned_chunk = AlignedBuffer::new(chunk_size, 0);
+                aligned_chunk.as_mut_slice().copy_from_slice(&pattern);
 
                 // Dynamic thermal safety throttling check before write chunk pass.
                 // Throttled to at most once every 1000ms to avoid blocking the hot loop with diskutil / smartctl queries.
@@ -431,7 +423,7 @@ fn run_stress_test_worker(
                 }
 
                 let chunk_start = Instant::now();
-                match write_chunk_sliced(&mut file, &chunk_data, &cancel_token) {
+                match write_chunk_sliced(&mut file, aligned_chunk.as_slice(), &cancel_token) {
                     Ok(true) => {}
                     Ok(false) => {
                         // User cancelled
@@ -554,7 +546,7 @@ fn run_stress_test_worker(
                 && !cancel_token.load(Ordering::SeqCst)
                 && file.seek(SeekFrom::Start(0)).is_ok()
             {
-                let mut read_buf = vec![0u8; chunk_size];
+                let mut read_buf = AlignedBuffer::new(chunk_size, 0);
                 let verify_chunks = (stage_bytes_written / chunk_size).max(1);
 
                 for chunk_idx in 0..verify_chunks {
@@ -564,12 +556,12 @@ fn run_stress_test_worker(
                         break 'outer;
                     }
 
-                    match read_chunk_sliced(&mut file, &mut read_buf, &cancel_token) {
+                    match read_chunk_sliced(&mut file, read_buf.as_mut_slice(), &cancel_token) {
                         Ok(true) => {
                             let expected_seq = ((round_number as u64) * 100_000)
                                 + ((stage_idx as u64) * 10_000)
                                 + (chunk_idx as u64);
-                            let corrupt = verify_pattern_block(&read_buf, expected_seq);
+                            let corrupt = verify_pattern_block(read_buf.as_slice(), expected_seq);
                             if corrupt > 0 {
                                 total_corrupt_bytes += corrupt as u64;
                             }
@@ -734,6 +726,7 @@ fn run_stress_test_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::OpenOptions;
 
     #[test]
     fn test_pattern_block_generation_and_verification() {

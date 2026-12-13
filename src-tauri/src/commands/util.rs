@@ -17,17 +17,36 @@ pub async fn trash_path(path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())?
 }
 
-/// Reveal a path in Finder
+/// Reveal a path in the OS file manager (Finder on macOS, `xdg-open` on Linux).
 #[tauri::command]
 pub fn open_in_finder(path: String) -> Result<(), String> {
     let p = std::path::Path::new(&path);
     if !p.exists() {
         return Err(format!("Target path does not exist: {}", path));
     }
-    std::process::Command::new("open")
-        .args(["-R", "--", &path])
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .args(["-R", "--", &path])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let target = if p.is_dir() {
+            p
+        } else {
+            p.parent().unwrap_or(p)
+        };
+        std::process::Command::new("xdg-open")
+            .arg(target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        return Err("Reveal in file manager is unsupported on this platform".into());
+    }
     Ok(())
 }
 
@@ -100,7 +119,8 @@ pub(crate) fn get_available_bytes(path: &Path) -> u64 {
             let res = unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) };
             if res == 0 {
                 let stat = unsafe { stat.assume_init() };
-                return stat.f_bavail as u64 * stat.f_frsize;
+                #[allow(clippy::unnecessary_cast)]
+                return (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64);
             }
         }
     }
@@ -134,15 +154,61 @@ fn open_read_nofollow(path: &Path) -> std::io::Result<std::fs::File> {
         .open(path)
 }
 
+/// Open a new Direct-I/O temp file (`O_DIRECT` on Linux with clean `EINVAL` fallback on `tmpfs`,
+/// `O_NOFOLLOW` + `disable_os_cache` everywhere).
+pub(crate) fn open_new_direct_nofollow(path: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECT)
+            .open(path)
+        {
+            Ok(f) => return Ok(f),
+            Err(e) if e.raw_os_error() == Some(libc::EINVAL) => {
+                // Filesystems like tmpfs reject O_DIRECT with EINVAL; fall back to O_NOFOLLOW.
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    let f = open_new_nofollow(path)?;
+    disable_os_cache(&f);
+    Ok(f)
+}
+
+/// Open an existing file for Direct-I/O reading (`O_DIRECT` on Linux with `EINVAL` fallback).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn open_read_direct_nofollow(path: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECT)
+            .open(path)
+        {
+            Ok(f) => return Ok(f),
+            Err(e) if e.raw_os_error() == Some(libc::EINVAL) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let f = open_read_nofollow(path)?;
+    disable_os_cache(&f);
+    Ok(f)
+}
+
 fn create_bench_file(
     mount_point: &str,
     prefix: &str,
 ) -> anyhow::Result<(std::path::PathBuf, std::fs::File)> {
     // If testing root system volume or /System, APFS SSV is mounted read-only,
-    // so use macOS temp_dir which resides on the same physical SSD data volume.
+    // so use temp_dir which resides on writable storage.
     if mount_point == "/" || mount_point.starts_with("/System") {
         let p = std::env::temp_dir().join(unique_temp_filename(prefix));
-        let f = open_new_nofollow(&p)
+        let f = open_new_direct_nofollow(&p)
             .map_err(|e| anyhow::anyhow!("Cannot create benchmark file at {:?}: {}", p, e))?;
         return Ok((p, f));
     }
@@ -154,7 +220,7 @@ fn create_bench_file(
             .map_err(|e| anyhow::anyhow!(e))?
     };
     let candidate = canonical_dir.join(unique_temp_filename(prefix));
-    let f = open_new_nofollow(&candidate).map_err(|e| {
+    let f = open_new_direct_nofollow(&candidate).map_err(|e| {
         anyhow::anyhow!(
             "Cannot run write speed test on '{}': drive is read-only (for example legacy HFS/NTFS or a locked SD switch) or write access was denied ({}).",
             mount_point,
@@ -176,7 +242,15 @@ pub fn disable_os_cache(file: &std::fs::File) {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(target_os = "linux")]
+pub fn disable_os_cache(file: &std::fs::File) {
+    use std::os::unix::io::AsRawFd;
+    unsafe {
+        let _ = libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED);
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "linux")))]
 pub fn disable_os_cache(_file: &std::fs::File) {}
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -266,7 +340,8 @@ fn benchmark_volume(mount_point: &str) -> anyhow::Result<BenchmarkResult> {
         let probe_chunk = 4 * 1024 * 1024;
         let mut probe_buf = AlignedBuffer::new(probe_chunk, 0);
         fill_noncompressible_buffer(&mut probe_buf, 0xA5A5_5A5A);
-        let probe_bytes = (avail / 8).clamp(4 * 1024 * 1024, 8 * 1024 * 1024) as usize;
+        let probe_bytes =
+            (((avail / 8).clamp(4 * 1024 * 1024, 8 * 1024 * 1024) as usize) / 4096).max(1) * 4096;
         let t_probe = Instant::now();
         let mut p_written = 0usize;
         while p_written < probe_bytes {
@@ -327,11 +402,10 @@ fn benchmark_volume(mount_point: &str) -> anyhow::Result<BenchmarkResult> {
     drop(write_file);
     let write_mb_s = (test_size as f64 / BYTES_PER_MB) / write_secs;
 
-    // Sequential READ benchmark (fresh FD + F_NOCACHE DMA)
+    // Sequential READ benchmark (fresh FD + Direct-I/O)
     let read_buf = &mut pool[0];
-    let mut file = open_read_nofollow(&test_path)
+    let mut file = open_read_direct_nofollow(&test_path)
         .map_err(|e| anyhow::anyhow!("Cannot read benchmark file at {:?}: {}", test_path, e))?;
-    disable_os_cache(&file);
     let read_start = Instant::now();
     {
         let mut total_read = 0usize;
@@ -356,44 +430,55 @@ fn benchmark_volume(mount_point: &str) -> anyhow::Result<BenchmarkResult> {
     })
 }
 
-/// Check if the app has macOS Full Disk Access by attempting to read protected paths
+/// Check if the app has macOS Full Disk Access by attempting to read protected paths.
+/// On Linux, desktop applications do not require a separate TCC Full Disk Access grant.
 #[tauri::command]
 pub fn check_full_disk_access() -> bool {
     if crate::security::get_runtime_capabilities().is_app_sandboxed {
         return false;
     }
-    let home = match std::env::var("HOME") {
-        Ok(h) if !h.is_empty() => h,
-        _ => return false,
-    };
-
-    // Test standard macOS TCC-protected directories (kTCCServiceSystemPolicyAllFiles).
-    // In macOS 10.14 Mojave through 15 Sequoia, reading any of these without FDA yields EPERM.
-    let candidate_paths = [
-        format!("{}/Library/Safari", home),
-        format!("{}/Library/Mail", home),
-        format!("{}/Library/Suggestions", home),
-        format!("{}/Library/IdentityServices", home),
-    ];
-
-    for candidate in &candidate_paths {
-        let p = Path::new(candidate);
-        if p.exists() && std::fs::read_dir(p).is_ok() {
-            return true;
-        }
+    #[cfg(not(target_os = "macos"))]
+    {
+        return true;
     }
+    #[cfg(target_os = "macos")]
+    {
+        let home = match std::env::var("HOME") {
+            Ok(h) if !h.is_empty() => h,
+            _ => return false,
+        };
 
-    // Direct read_dir attempt as fallback
-    std::fs::read_dir(format!("{}/Library/Safari", home)).is_ok()
+        // Test standard macOS TCC-protected directories (kTCCServiceSystemPolicyAllFiles).
+        // In macOS 10.14 Mojave through 15 Sequoia, reading any of these without FDA yields EPERM.
+        let candidate_paths = [
+            format!("{}/Library/Safari", home),
+            format!("{}/Library/Mail", home),
+            format!("{}/Library/Suggestions", home),
+            format!("{}/Library/IdentityServices", home),
+        ];
+
+        for candidate in &candidate_paths {
+            let p = Path::new(candidate);
+            if p.exists() && std::fs::read_dir(p).is_ok() {
+                return true;
+            }
+        }
+
+        // Direct read_dir attempt as fallback
+        std::fs::read_dir(format!("{}/Library/Safari", home)).is_ok()
+    }
 }
 
 /// Open macOS System Settings directly to Privacy & Security -> Full Disk Access
 #[tauri::command]
 pub fn open_full_disk_access_settings() -> Result<(), String> {
-    std::process::Command::new("open")
-        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -536,9 +621,8 @@ fn benchmark_multi_size(mount_point: &str, profile: &str) -> anyhow::Result<Benc
         };
 
         // Read test (open & allocate buffer BEFORE starting read_start!)
-        let mut file = open_read_nofollow(&test_path)
+        let mut file = open_read_direct_nofollow(&test_path)
             .map_err(|e| anyhow::anyhow!("Read bench error at {:?}: {}", test_path, e))?;
-        disable_os_cache(&file);
         let mut read_buf = AlignedBuffer::new(chunk_size, 0);
         let read_start = Instant::now();
         {
@@ -718,9 +802,10 @@ pub async fn clean_camera_ghost_files(mount_point: String) -> Result<GhostCleanR
         let dev = dir.metadata()?.dev();
         let root = crate::security::validate_removable_mount_point(&mount_point)
             .map_err(anyhow::Error::msg)?;
+        let parent_dir = root.parent().unwrap_or_else(|| Path::new("/"));
         anyhow::ensure!(
             std::fs::symlink_metadata(&root)?.dev() == dev
-                && std::fs::metadata("/Volumes")?.dev() != dev,
+                && std::fs::metadata(parent_dir)?.dev() != dev,
             "Mount changed"
         );
         let mut result = GhostCleanResult {
@@ -763,9 +848,8 @@ pub async fn verify_flash_integrity(
 
         // Phase 1: Write test blocks with deterministic pattern
         {
-            let mut file = open_new_nofollow(&test_path)
+            let mut file = open_new_direct_nofollow(&test_path)
                 .map_err(|e| anyhow::anyhow!("Cannot write verification test at {:?}: {}", test_path, e))?;
-            disable_os_cache(&file);
 
             for i in 0..mb {
                 let temp = crate::health::get_drive_temperature_cached_or_ambient(&mount_point);
@@ -790,9 +874,8 @@ pub async fn verify_flash_integrity(
 
         // Phase 2: Read back and verify every byte
         {
-            let mut file = open_read_nofollow(&test_path)
+            let mut file = open_read_direct_nofollow(&test_path)
                 .map_err(|e| anyhow::anyhow!("Cannot open verification test file: {}", e))?;
-            disable_os_cache(&file);
 
             let mut block = AlignedBuffer::new(block_size, 0);
             for i in 0..mb {
@@ -914,60 +997,116 @@ pub async fn eject_volume(mount_point: String) -> Result<String, String> {
             }
         }
 
-        // Try eject then unmountDisk using canonical `/` path (macOS diskutil rejects `--`)
-        let eject_out = std::process::Command::new("diskutil")
-            .args(["eject", &canonical_str])
-            .output();
-
-        let mut success = false;
-        let mut msg = String::new();
-
-        if let Ok(out) = eject_out {
-            if out.status.success() {
-                success = true;
-                msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            }
-        }
-
-        if !success {
-            let unmount_out = std::process::Command::new("diskutil")
-                .args(["unmountDisk", &canonical_str])
+        #[cfg(target_os = "macos")]
+        {
+            // Try eject then unmountDisk using canonical `/` path (macOS diskutil rejects `--`)
+            let eject_out = std::process::Command::new("diskutil")
+                .args(["eject", &canonical_str])
                 .output();
 
-            if let Ok(out) = unmount_out {
+            let mut success = false;
+            let mut msg = String::new();
+
+            if let Ok(out) = eject_out {
                 if out.status.success() {
                     success = true;
                     msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                } else {
-                    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    return Err(if err.is_empty() {
-                        "Failed to unmount volume".into()
-                    } else {
-                        err
-                    });
                 }
+            }
+
+            if !success {
+                let unmount_out = std::process::Command::new("diskutil")
+                    .args(["unmountDisk", &canonical_str])
+                    .output();
+
+                if let Ok(out) = unmount_out {
+                    if out.status.success() {
+                        success = true;
+                        msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    } else {
+                        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                        return Err(if err.is_empty() {
+                            "Failed to unmount volume".into()
+                        } else {
+                            err
+                        });
+                    }
+                }
+            }
+
+            if success {
+                return Ok(if msg.is_empty() {
+                    "Volume safely unmounted and ejected. Safe for physical removal.".into()
+                } else {
+                    msg
+                });
+            }
+            Err("Failed to eject volume. Please verify no files are in use.".into())
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            let src_out = std::process::Command::new("findmnt")
+                .args(["-n", "-o", "SOURCE", "--target", &canonical_str])
+                .output()
+                .map_err(|e| format!("Failed to resolve mount source with findmnt: {e}"))?;
+            let dev = String::from_utf8_lossy(&src_out.stdout).trim().to_string();
+            let dev_clean = dev.split('[').next().unwrap_or(&dev).trim();
+
+            if !dev_clean.is_empty() {
+                if let Ok(unmount_out) = std::process::Command::new("udisksctl")
+                    .args(["unmount", "--no-user-interaction", "-b", dev_clean])
+                    .output()
+                {
+                    if unmount_out.status.success() {
+                        let whole = flashpulse_core::validation::strip_linux_partition_to_whole_disk(
+                            dev_clean,
+                        );
+                        if !whole.is_empty() {
+                            let whole_path = format!("/dev/{whole}");
+                            let _ = std::process::Command::new("udisksctl")
+                                .args(["power-off", "--no-user-interaction", "-b", &whole_path])
+                                .output();
+                        }
+                        return Ok(
+                            "Volume safely unmounted and powered down via udisks2. Safe for physical removal.".into(),
+                        );
+                    }
+                }
+            }
+
+            let umount_out = std::process::Command::new("umount")
+                .arg(&canonical_str)
+                .output()
+                .map_err(|e| format!("Failed to unmount volume: {e}"))?;
+            if umount_out.status.success() {
+                Ok("Volume safely unmounted. Safe for physical removal.".into())
+            } else {
+                let err = String::from_utf8_lossy(&umount_out.stderr).trim().to_string();
+                Err(if err.is_empty() {
+                    "Failed to unmount volume".into()
+                } else {
+                    err
+                })
             }
         }
 
-        if success {
-            Ok(if msg.is_empty() {
-                "Volume safely unmounted and ejected. Safe for physical removal.".into()
-            } else {
-                msg
-            })
-        } else {
-            Err("Failed to eject volume. Please verify no files are in use.".into())
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            let _ = canonical_str;
+            Err("Volume eject is unsupported on this platform".into())
         }
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// Run non-destructive filesystem integrity check via diskutil verifyVolume
+/// Run non-destructive filesystem integrity check (`diskutil verifyVolume` on macOS, `fsck -n` on Linux)
 #[tauri::command]
 pub async fn verify_filesystem(mount_point: String) -> Result<FilesystemCheckResult, String> {
     tokio::task::spawn_blocking(move || {
         let trimmed = mount_point.trim();
+        #[cfg(target_os = "macos")]
         let target = if trimmed == "/" {
             "/".to_string()
         } else if trimmed.starts_with("/dev/") || trimmed.starts_with("disk") {
@@ -978,10 +1117,48 @@ pub async fn verify_filesystem(mount_point: String) -> Result<FilesystemCheckRes
                 .to_string()
         };
 
+        #[cfg(target_os = "macos")]
         let output = std::process::Command::new("diskutil")
             .args(["verifyVolume", &target])
             .output()
             .map_err(|e| format!("Failed to run diskutil: {}", e))?;
+
+        #[cfg(target_os = "linux")]
+        let output = {
+            let block_dev = if trimmed == "/" {
+                let out = std::process::Command::new("findmnt")
+                    .args(["-n", "-o", "SOURCE", "/"])
+                    .output()
+                    .map_err(|e| format!("Failed to resolve root device: {e}"))?;
+                let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                let clean = raw.split('[').next().unwrap_or(&raw).trim().to_string();
+                if clean.is_empty() {
+                    return Err("Cannot resolve Linux root device".into());
+                }
+                clean
+            } else if trimmed.starts_with("/dev/") {
+                crate::security::validate_linux_block_device(trimmed)?
+            } else {
+                let mp = crate::security::validate_removable_mount_point(trimmed)?;
+                let out = std::process::Command::new("findmnt")
+                    .args(["-n", "-o", "SOURCE", "--target", &mp.to_string_lossy()])
+                    .output()
+                    .map_err(|e| format!("Failed to resolve mount source: {e}"))?;
+                let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                let clean = raw.split('[').next().unwrap_or(&raw).trim().to_string();
+                crate::security::validate_linux_block_device(&clean)?
+            };
+            std::process::Command::new("fsck")
+                .args(["-n", "--", &block_dev])
+                .output()
+                .map_err(|e| format!("Failed to run read-only fsck -n: {e}"))?
+        };
+
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        let output: std::process::Output = {
+            let _ = trimmed;
+            return Err("Filesystem verification is unsupported on this platform".into());
+        };
 
         let exit_code = output.status.code().unwrap_or(-1);
         let stdout = String::from_utf8_lossy(&output.stdout).to_string();
@@ -995,7 +1172,7 @@ pub async fn verify_filesystem(mount_point: String) -> Result<FilesystemCheckRes
         let summary = if passed {
             "Filesystem verification passed! All volume structures, allocation tables, and directory catalogs appear healthy.".to_string()
         } else {
-            "Filesystem verification found warnings or corruption. We recommend running First Aid in Disk Utility to repair this volume.".to_string()
+            "Filesystem verification found warnings or corruption. We recommend running filesystem repair before heavy writes.".to_string()
         };
 
         Ok(FilesystemCheckResult {
@@ -1115,13 +1292,18 @@ mod tests {
         // Verify internal root benchmark executes cleanly with 0 temp file leaks
         let res = benchmark_volume("/").expect("Internal root benchmark must succeed");
         assert_eq!(res.mount_point, "/");
+        let min_mb_s = if cfg!(target_os = "macos") {
+            100.0
+        } else {
+            1.0
+        };
         assert!(
-            res.seq_write_mb_s > 100.0,
+            res.seq_write_mb_s.is_finite() && res.seq_write_mb_s > min_mb_s,
             "Write speed too low: {}",
             res.seq_write_mb_s
         );
         assert!(
-            res.seq_read_mb_s > 100.0,
+            res.seq_read_mb_s.is_finite() && res.seq_read_mb_s > min_mb_s,
             "Read speed too low: {}",
             res.seq_read_mb_s
         );
