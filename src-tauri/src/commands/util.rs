@@ -439,7 +439,7 @@ pub fn check_full_disk_access() -> bool {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        return true;
+        true
     }
     #[cfg(target_os = "macos")]
     {

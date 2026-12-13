@@ -671,6 +671,7 @@ fn decode_sd_manufacturer(mid_hex: &str) -> &'static str {
     }
 }
 
+#[cfg(target_os = "macos")]
 pub fn decode_sd_controller_intel(mid_hex: &str) -> (&'static str, &'static str, &'static str) {
     let clean = mid_hex.trim().trim_start_matches("0x").to_lowercase();
     match clean.as_str() {
@@ -712,6 +713,7 @@ pub fn decode_sd_controller_intel(mid_hex: &str) -> (&'static str, &'static str,
     }
 }
 
+#[cfg(target_os = "macos")]
 pub fn calculate_factory_age_and_dielectric(
     mfg_date_str: Option<&str>,
 ) -> (Option<f32>, Option<f32>, Option<u8>) {

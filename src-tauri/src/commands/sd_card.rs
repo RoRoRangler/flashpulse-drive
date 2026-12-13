@@ -8,6 +8,7 @@ use crate::types::{
 };
 use chrono::Datelike;
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "macos")]
 use serde_json::Value;
 use std::process::Command;
 
@@ -431,6 +432,7 @@ fn evaluate_bunnie_tells(
 }
 
 /// Primary extractor: Query macOS `system_profiler SPCardReaderDataType -json`
+#[cfg(target_os = "macos")]
 pub fn extract_from_system_profiler(target: &str) -> Option<SdCardCid> {
     let output = Command::new("system_profiler")
         .args(["SPCardReaderDataType", "-json"])
@@ -629,6 +631,7 @@ pub fn extract_from_system_profiler(target: &str) -> Option<SdCardCid> {
 }
 
 /// Fallback for USB Card Readers or generic removable cards via `diskutil info`
+#[cfg(target_os = "macos")]
 pub fn extract_from_diskutil(target: &str) -> Option<SdCardCid> {
     let output = Command::new("diskutil")
         .args(["info", target])
@@ -881,10 +884,10 @@ pub fn get_sd_card_cid(mount_point: &str) -> Result<SdCardCid, String> {
         if let Some(cid) = extract_from_linux_sysfs(mount_point) {
             return Ok(cid);
         }
-        return Err(
+        Err(
             "USB card readers mask raw SD CID registers under USB Mass Storage SCSI encapsulation; insert card into an integrated SDHCI/MMC slot for direct sysfs register readout."
                 .to_string(),
-        );
+        )
     }
     #[cfg(not(target_os = "linux"))]
     Err(
@@ -987,6 +990,7 @@ fn decode_csd_register_bytes(hex_str: String, bytes: &[u8]) -> Option<CsdRegiste
 }
 
 /// Extract CSD (Card Specific Data) register from macOS IOKit
+#[cfg(target_os = "macos")]
 pub fn extract_csd_from_ioreg() -> Option<CsdRegisterInfo> {
     let output = Command::new("ioreg")
         .args(["-p", "IOService", "-r", "-c", "IOSDCard", "-l"])
