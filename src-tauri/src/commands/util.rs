@@ -434,15 +434,15 @@ fn benchmark_volume(mount_point: &str) -> anyhow::Result<BenchmarkResult> {
 /// On Linux, desktop applications do not require a separate TCC Full Disk Access grant.
 #[tauri::command]
 pub fn check_full_disk_access() -> bool {
-    if crate::security::get_runtime_capabilities().is_app_sandboxed {
-        return false;
-    }
     #[cfg(not(target_os = "macos"))]
     {
-        true
+        !crate::security::get_runtime_capabilities().is_app_sandboxed
     }
     #[cfg(target_os = "macos")]
     {
+        if crate::security::get_runtime_capabilities().is_app_sandboxed {
+            return false;
+        }
         let home = match std::env::var("HOME") {
             Ok(h) if !h.is_empty() => h,
             _ => return false,
