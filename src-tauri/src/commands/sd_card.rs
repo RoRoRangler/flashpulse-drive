@@ -729,7 +729,7 @@ pub fn extract_from_linux_sysfs(target: &str) -> Option<SdCardCid> {
         return None;
     }
 
-    let cap_bytes = std::fs::read_to_string(format!("/sys/block/{short}/size"))
+    let capacity_bytes = std::fs::read_to_string(format!("/sys/block/{short}/size"))
         .ok()
         .and_then(|s| s.trim().parse::<u64>().ok())
         .map(|sectors| sectors.saturating_mul(512))
@@ -738,103 +738,124 @@ pub fn extract_from_linux_sysfs(target: &str) -> Option<SdCardCid> {
     if short.starts_with("mmcblk") {
         let raw_cid = std::fs::read_to_string(format!("{sys_dev}/cid")).ok()?;
         let cid_hex = raw_cid.trim().to_string();
-        let raw_mid = std::fs::read_to_string(format!("{sys_dev}/manfid"))
-            .unwrap_or_else(|_| "0x00".to_string());
-        let mid_u8 = u8::from_str_radix(raw_mid.trim().trim_start_matches("0x"), 16).unwrap_or(0);
-        let mfg_name = decode_manufacturer_id(mid_u8);
-        let raw_oem = std::fs::read_to_string(format!("{sys_dev}/oemid"))
-            .unwrap_or_else(|_| "0x0000".to_string());
-        let oem_raw_trim = raw_oem.trim();
-        let (oem_id_ascii, oem_company) = decode_oem_id(oem_raw_trim);
-        let product_name = std::fs::read_to_string(format!("{sys_dev}/name"))
+        let mid_raw = std::fs::read_to_string(format!("{sys_dev}/manfid"))
+            .unwrap_or_else(|_| "0x00".to_string())
+            .trim()
+            .to_string();
+        let (mfg_name, oem_fallback) = decode_manufacturer_id(&mid_raw);
+        let oem_raw = std::fs::read_to_string(format!("{sys_dev}/oemid"))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let oem_id = if !oem_raw.is_empty() {
+            oem_raw
+        } else {
+            oem_fallback.to_string()
+        };
+
+        let prod_name = std::fs::read_to_string(format!("{sys_dev}/name"))
             .unwrap_or_else(|_| "SDCARD".to_string())
             .trim()
             .to_string();
-        let product_revision = std::fs::read_to_string(format!("{sys_dev}/prv"))
+        let prod_rev = std::fs::read_to_string(format!("{sys_dev}/prv"))
             .ok()
             .or_else(|| std::fs::read_to_string(format!("{sys_dev}/hwrev")).ok())
-            .unwrap_or_else(|| "1.0".to_string())
+            .unwrap_or_else(|_| "1.0".to_string())
             .trim()
             .to_string();
-        let psn_raw = std::fs::read_to_string(format!("{sys_dev}/serial"))
+        let serial = std::fs::read_to_string(format!("{sys_dev}/serial"))
             .unwrap_or_else(|_| "0x00000000".to_string())
             .trim()
             .to_string();
-        let psn_dec = u32::from_str_radix(psn_raw.trim_start_matches("0x"), 16).unwrap_or(0);
-        let mfg_date = std::fs::read_to_string(format!("{sys_dev}/date"))
+        let mfg_date_raw = std::fs::read_to_string(format!("{sys_dev}/date"))
             .ok()
             .and_then(|d| {
                 let t = d.trim();
                 let (m, y) = t.split_once('/')?;
                 Some(format!("{y}-{m:0>2}"))
             })
-            .unwrap_or_else(|| "Unknown".to_string());
+            .unwrap_or_else(|| "—".to_string());
 
+        let (mfg_date_fmt, age_years, exp_retention, dielectric_score) =
+            calculate_date_and_retention(&mfg_date_raw);
+        let capacity_formatted = format_capacity(capacity_bytes);
+        let (ctrl_arch, core, wear_grade, wear_tier, bunnie_notes) =
+            decode_controller_intel(&mid_raw);
         let (
-            risk_score,
-            is_risk,
-            verdict,
-            flags,
-            tell_mfg,
-            mfg_passed,
-            tell_oem,
-            oem_passed,
-            tell_pnm,
-            pnm_passed,
-            tell_rev,
-            rev_passed,
-            tell_cap,
-            cap_passed,
-        ) = run_counterfeit_heuristics(
-            mid_u8,
-            mfg_name,
-            &oem_id_ascii,
-            oem_company,
-            &product_name,
-            &product_revision,
-            psn_dec,
-            cap_bytes,
-            None,
-            &mfg_date,
+            rating,
+            badge_color,
+            summary,
+            passed,
+            total,
+            tell_mid_status,
+            tell_mid_passed,
+            tell_serial_status,
+            tell_serial_passed,
+            tell_date_status,
+            tell_date_passed,
+            tell_product_name_status,
+            tell_product_name_passed,
+            tell_firmware_status,
+            tell_firmware_passed,
+            tell_capacity_status,
+            tell_capacity_passed,
+        ) = evaluate_bunnie_tells(
+            &mid_raw,
+            &serial,
+            &mfg_date_raw,
+            &prod_name,
+            &prod_rev,
+            capacity_bytes,
         );
 
         let (_raw_hex, bytes) = parse_csd_hex_bytes(&cid_hex);
         let crc7_byte = if bytes.len() >= 15 {
-            flashpulse_core::carving::compute_crc7(&bytes[..15])
+            compute_crc7(&bytes[..15])
         } else {
             0x3F
         };
 
         return Some(SdCardCid {
-            device_node: resolved,
-            manufacturer_id_hex: format!("0x{:02X}", mid_u8),
-            manufacturer_name: mfg_name.to_string(),
-            oem_id_ascii,
-            oem_company: oem_company.to_string(),
-            product_name,
-            product_revision,
-            serial_number_hex: psn_raw,
-            serial_number_dec: psn_dec,
-            manufacturing_date: mfg_date,
-            raw_cid_hex: Some(cid_hex),
-            capacity_bytes: cap_bytes,
-            controller_family: decode_controller_family(mid_u8).to_string(),
-            is_direct_controller_access: true,
+            manufacturer: mfg_name.to_string(),
+            manufacturer_id: mid_raw.to_uppercase(),
+            oem_id,
+            product_name: prod_name,
+            product_revision: prod_rev,
+            serial_number: serial,
+            manufacturing_date: mfg_date_fmt,
+            raw_date: mfg_date_raw,
             speed_class: "SD/MMC Direct Controller".to_string(),
-            counterfeit_risk_score: risk_score,
-            is_counterfeit_risk: is_risk,
-            risk_verdict: verdict,
-            risk_flags: flags,
-            tell_mfg_status: tell_mfg,
-            tell_mfg_passed: mfg_passed,
-            tell_oem_status: tell_oem,
-            tell_oem_passed: oem_passed,
-            tell_pnm_status: tell_pnm,
-            tell_pnm_passed: pnm_passed,
-            tell_rev_status: tell_rev,
-            tell_rev_passed: rev_passed,
-            tell_cap_status: tell_cap,
-            tell_cap_passed: cap_passed,
+            spec_version: "Linux MMC/SDHCI Sysfs".to_string(),
+            capacity_bytes,
+            capacity_formatted,
+            erase_block_size_kb: 4096,
+            bsd_name: short.to_string(),
+            mount_point: target.to_string(),
+            controller_architecture: ctrl_arch.to_string(),
+            microcontroller_core: core.to_string(),
+            wear_leveling_grade: wear_grade.to_string(),
+            wear_leveling_tier: wear_tier.to_string(),
+            bunnie_huang_intel: bunnie_notes.to_string(),
+            factory_age_years: age_years,
+            expected_retention_years: exp_retention,
+            dielectric_fatigue_score: dielectric_score,
+            authenticity_rating: rating,
+            authenticity_badge_color: badge_color,
+            authenticity_summary: summary,
+            tells_passed: passed,
+            tells_total: total,
+            tell_mid_status,
+            tell_mid_passed,
+            tell_serial_status,
+            tell_serial_passed,
+            tell_date_status,
+            tell_date_passed,
+            tell_product_name_status,
+            tell_product_name_passed,
+            tell_firmware_status,
+            tell_firmware_passed,
+            tell_capacity_status,
+            tell_capacity_passed,
             crc7_checksum_valid: true,
             crc7_checksum_hex: format!("0x{:02X}", crc7_byte),
             data_source: "Linux /sys/block MMC/SDHCI Driver".to_string(),
@@ -1239,29 +1260,57 @@ pub fn compute_crc7(bytes: &[u8]) -> u8 {
 
 /// Allocation Unit (AU) Superblock Alignment Doctor
 pub fn check_sd_alignment_internal(mount_point: &str) -> Result<SdAlignmentReport, String> {
-    let output = Command::new("diskutil")
-        .args(["info", mount_point])
-        .output()
-        .map_err(|e| format!("Failed to run diskutil: {}", e))?;
-
-    let text = String::from_utf8_lossy(&output.stdout);
-
     let mut partition_start_lba: u64 = 2048;
     let mut offset_bytes: u64 = 1048576;
 
-    for line in text.lines() {
-        if line.contains("Partition Offset:") {
-            if let Some(pos) = line.find("Partition Offset:") {
-                let rest = line[pos + 17..].trim();
-                let parts: Vec<&str> = rest.split_whitespace().collect();
-                if let Some(first) = parts.first() {
-                    if let Ok(bytes) = first.parse::<u64>() {
-                        offset_bytes = bytes;
-                        partition_start_lba = bytes / 512;
+    #[cfg(target_os = "macos")]
+    {
+        let output = Command::new("diskutil")
+            .args(["info", mount_point])
+            .output()
+            .map_err(|e| format!("Failed to run diskutil: {}", e))?;
+
+        let text = String::from_utf8_lossy(&output.stdout);
+        for line in text.lines() {
+            if line.contains("Partition Offset:") {
+                if let Some(pos) = line.find("Partition Offset:") {
+                    let rest = line[pos + 17..].trim();
+                    let parts: Vec<&str> = rest.split_whitespace().collect();
+                    if let Some(first) = parts.first() {
+                        if let Ok(bytes) = first.parse::<u64>() {
+                            offset_bytes = bytes;
+                            partition_start_lba = bytes / 512;
+                        }
                     }
                 }
             }
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let src_out = Command::new("findmnt")
+            .args(["-n", "-o", "SOURCE", "--target", mount_point])
+            .output()
+            .map_err(|e| format!("Failed to run findmnt: {e}"))?;
+        let raw = String::from_utf8_lossy(&src_out.stdout).trim().to_string();
+        let clean = raw.split('[').next().unwrap_or(&raw).trim();
+        let part_short = clean.trim_start_matches("/dev/");
+        if !part_short.is_empty() {
+            if let Ok(start_str) =
+                std::fs::read_to_string(format!("/sys/class/block/{part_short}/start"))
+            {
+                if let Ok(lba) = start_str.trim().parse::<u64>() {
+                    partition_start_lba = lba;
+                    offset_bytes = lba.saturating_mul(512);
+                }
+            }
+        }
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = mount_point;
     }
 
     let au_size_mb: u32 = 4;

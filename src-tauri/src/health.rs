@@ -5,9 +5,11 @@ use serde_json::Value;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
+use crate::types::SdCardMetadata;
 use crate::types::{
-    DriveHealth, DriveInterface, DriveType, SdCardMetadata, SmartAttribute, SmartStatus,
-    ThermalEstimate, ThermalZone, TrimStatus, VolumeKind,
+    DriveHealth, DriveInterface, DriveType, SmartAttribute, SmartStatus, ThermalEstimate,
+    ThermalZone, TrimStatus, VolumeKind,
 };
 
 /// Get path to smartctl binary, checking standard Linux, Homebrew, and macOS locations
