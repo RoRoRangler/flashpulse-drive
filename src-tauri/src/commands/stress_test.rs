@@ -6,19 +6,18 @@
 use crate::commands::util::{disable_os_cache, open_new_direct_nofollow};
 use crate::types::{StressTestConfig, StressTestSample, StressTestStatus, StressTestSummary};
 use flashpulse_core::AlignedBuffer;
-use once_cell::sync::Lazy;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 
 pub use flashpulse_core::worker_fsm::{evaluate_thermal_action, ThermalAction};
 
-static STRESS_COORDINATOR: Lazy<flashpulse_core::worker_fsm::WorkerCoordinator> =
-    Lazy::new(flashpulse_core::worker_fsm::WorkerCoordinator::new);
-static LAST_STATUS: Lazy<Mutex<Option<StressTestStatus>>> = Lazy::new(|| Mutex::new(None));
+static STRESS_COORDINATOR: LazyLock<flashpulse_core::worker_fsm::WorkerCoordinator> =
+    LazyLock::new(flashpulse_core::worker_fsm::WorkerCoordinator::new);
+static LAST_STATUS: LazyLock<Mutex<Option<StressTestStatus>>> = LazyLock::new(|| Mutex::new(None));
 
 fn unique_stress_test_filename(run_id: u64) -> String {
     format!(

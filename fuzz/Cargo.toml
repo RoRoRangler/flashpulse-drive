@@ -1,0 +1,40 @@
+[package]
+name = "flashpulse-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+flashpulse-core = { path = "../crates/flashpulse-core" }
+
+[[bin]]
+name = "fuzz_carving_jpeg_exif"
+path = "fuzz_targets/fuzz_carving_jpeg_exif.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_os_topology_parsers"
+path = "fuzz_targets/fuzz_os_topology_parsers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_path_guard"
+path = "fuzz_targets/fuzz_path_guard.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_validators"
+path = "fuzz_targets/fuzz_validators.rs"
+test = false
+doc = false
+bench = false

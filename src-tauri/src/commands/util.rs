@@ -109,20 +109,10 @@ impl Drop for FileCleanupGuard {
     }
 }
 
-/// Query available free bytes on filesystem using statvfs
+/// Query available free bytes on filesystem using `rustix::fs::statvfs`.
 pub(crate) fn get_available_bytes(path: &Path) -> u64 {
-    use std::ffi::CString;
-    use std::mem::MaybeUninit;
-    if let Some(s) = path.to_str() {
-        if let Ok(c_path) = CString::new(s) {
-            let mut stat = MaybeUninit::<libc::statvfs>::uninit();
-            let res = unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) };
-            if res == 0 {
-                let stat = unsafe { stat.assume_init() };
-                #[allow(clippy::unnecessary_cast)]
-                return (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64);
-            }
-        }
+    if let Ok(stat) = rustix::fs::statvfs(path) {
+        return stat.f_bavail.saturating_mul(stat.f_frsize);
     }
     512 * 1024 * 1024 // Fallback 512MB
 }

@@ -8,7 +8,7 @@
 [![Universal Binary](https://img.shields.io/badge/Binary-Universal%20(arm64%20%2B%20x86__64)-555555?style=flat-square&logo=apple)](https://github.com/RoRoRangler/flashpulse-drive/releases)
 [![Rust Core](https://img.shields.io/badge/Core-Rust%20%2B%20Tauri%20v2-orange?style=flat-square&logo=rust)](crates/flashpulse-core)
 [![Svelte 5](https://img.shields.io/badge/UI-Svelte%205%20Runes-ff3e00?style=flat-square&logo=svelte)](src/App.svelte)
-[![Formal Methods](https://img.shields.io/badge/Verified-Kani%20%2B%20Miri%20%2B%20Proptest-16a34a?style=flat-square&logo=checkmarx)](#formal-methods-adversarial-hardening--verification)
+[![Formal Methods](https://img.shields.io/badge/Verified-Kani%20%2B%20Loom%20%2B%20Miri%20%2B%20TLA%2B-16a34a?style=flat-square&logo=checkmarx)](#formal-methods-adversarial-hardening--verification)
 [![License](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-2563eb?style=flat-square)](LICENSE-MIT)
 
 [**Install**](#-install-in-30-seconds) · [**What It Does**](#-what-does-it-actually-do) · [**Visual Tour**](#-visual-tour) · [**Privacy & Permissions**](#-privacy-safety--permissions) · [**Formal Methods & Playbook**](#-formal-methods-adversarial-hardening--verification) · [**Build from Source**](#-build-from-source)
@@ -182,12 +182,13 @@ Storage utilities operate one bug away from erasing a boot container or causing 
 - **Crash-Safe SQLite Migration:** Legacy database imports use `rusqlite::backup::Backup`, run `PRAGMA integrity_check`, and atomically swap files only on verified success.
 - **Formal Direct-I/O Buffer & Concurrency FSM (`aligned_buffer.rs`, `worker_fsm.rs`):** `AlignedBuffer` guarantees identical allocator `Layout` invariants across threads and zero-size safety (`PageAlignedMarker`); `WorkerCoordinator` enforces monotonic state transitions under multi-threaded barriers.
 
-### 🎓 Learn From This Repo: Formal Methods & Atomic Architecture
+### 🎓 Learn From This Repo: Formal Methods & Reusable Future-App Playbook
 
-Beyond diagnosing storage hardware, **FlashPulse Drive doubles as a practical blueprint and teaching codebase** for building high-risk software you can actually prove safe. Instead of testing only "happy paths," we atomized **9 pure, zero-GUI Rust modules** in [`crates/flashpulse-core`](crates/flashpulse-core) so mathematical verifiers (`Kani` CBMC, `Miri`, `proptest`) can exhaustively check the exact state machines, byte scanners, memory invariants, and privacy filters shipped to users:
+Beyond diagnosing storage hardware, **FlashPulse Drive doubles as a plain-language textbook and reusable blueprint** for building high-risk software you can prove safe—from shrinking your dependency footprint first (`3` runtime crates in [`crates/flashpulse-core`](crates/flashpulse-core/Cargo.toml), zero `regex`/`once_cell` workspace-wide, zero `unsafe libc::statvfs`) to locking down cross-layer concurrency and OS seams:
 
-- **[First-Principles Formal Methods Guide](docs/formal-methods-guide.md)** — What formal methods are, how the **6-Rung Verification Ladder** works (`Types → Unit/Fault Tests → proptest → Miri → Kani CBMC → Static Gates`), real bugs caught (`i64 -> i32` overflow, divide-by-zero, `NaN` propagation), and real CI Kani SAT-blowup lessons.
-- **[Atomic Architecture Blueprint](docs/atomic-architecture-blueprint.md)** — Our objective **Atomization Rubric & Anti-Ravioli Stopping Criteria**, eliminating Model-vs.-Production Drift via generic monomorphization, zero-alloc verdict cores, OS trait seams (`DiskCommandRunner`, `FormatRunner`), and fail-closed guardrails.
+- **[First-Principles Formal Methods Guide](docs/formal-methods-guide.md)** — Plain-English explanation of what formal methods actually do, the verification stack (`Types → Fault Tests → proptest/fuzz → Loom → Miri → Kani (incl. 2-safety) → TLA+ → cargo-mutants/cargo-deny/verify-all`), real code bugs caught, and exact mutation-testing lessons.
+- **[Atomic Architecture Blueprint & Future-App Playbook](docs/atomic-architecture-blueprint.md)** — Our repeatable 7-step recipe for future projects, covering **Rule 0 ("The Quieter You Are, the More You Hear")**, 5 reusable primitives (`consume_approval_generic`, zero-alloc byte scanners, `WorkerCoordinator`, 2-safety privacy filters, OS trait seams), and securing cross-layer interactions.
+- **[TLA+ Async Protocol Model (`docs/formal/`)](docs/formal/FormatProtocol.tla)** & **[`cargo-fuzz` Parser Harnesses (`fuzz/`)](fuzz/README.md)** — System-level choreography model for hot-plug media swaps & timeouts, plus libFuzzer harnesses.
 - **[Copy-Pasteable Starter Kit & Checklist (`docs/templates/`)](docs/templates/README.md)** — Drop-in Rust core module template ([`starter-core-lib.rs`](docs/templates/starter-core-lib.rs)), path-gated formal CI workflow ([`starter-ci-formal.yml`](docs/templates/starter-ci-formal.yml)), local verifier ([`starter-verify-all.sh`](docs/templates/starter-verify-all.sh)), and pre-release security checklist ([`security-guardrails-checklist.md`](docs/templates/security-guardrails-checklist.md)).
 
 ### Independent Verification Matrix
@@ -200,17 +201,26 @@ Run the entire local verification gate with one command:
 
 | Verification Layer | Command | Verified Scope | Where It Runs |
 | :--- | :--- | :--- | :--- |
-| **Rust Format & Strict Clippy** | `cargo fmt --all -- --check` & `cargo clippy --workspace --all-targets -- -D warnings` | Zero-warning lint policy across core, Tauri backend & tests on both macOS and Linux | CI (`macos-15` + `ubuntu-latest`) + `verify-all.sh` |
-| **Unit, Property & Fault-Injection Tests** | `cargo test --workspace` | **160+ passing tests** (**66** in `flashpulse-core` incl. `proptest` & macOS `MockDiskRunner` / Linux `MockLinuxDiskRunner` fault-injection + **96** in `src-tauri`; 2 physical-disk tests ignored without lab hardware) | CI (`macos-15` + `ubuntu-latest`) + `verify-all.sh` |
+| **Rust Format & Strict Clippy** | `cargo fmt --all -- --check` & `cargo clippy --workspace --all-targets -- -D warnings` | Zero-warning lint policy across core, Tauri backend & tests on both macOS and Linux (safe `rustix::fs::statvfs`, zero `regex`/`once_cell`) | CI (`macos-15` + `ubuntu-latest`) + `verify-all.sh` |
+| **Unit, Property & Fault-Injection Tests** | `cargo test --workspace` | **165+ passing tests** (**69** in `flashpulse-core` incl. `proptest` + macOS `MockDiskRunner` / Linux `MockLinuxDiskRunner` + **96** in `src-tauri`; 2 physical-disk tests ignored without lab hardware) | CI (`macos-15` + `ubuntu-latest`) + `verify-all.sh` |
+| **Loom Exhaustive Thread Checking** | `RUSTFLAGS="--cfg loom" cargo test -p flashpulse-core --lib loom_tests` | **3 exhaustive concurrency models** probing every lock/atomic schedule on `WorkerCoordinator` and single-use `ApprovalRecord` slots | CI (`ubuntu-latest`) + `verify-all.sh` |
 | **Miri Undefined Behavior Analyzer** | `cargo +nightly miri test -p flashpulse-core` | Strict provenance, `AlignedBuffer` cross-thread drop invariants, zero-UB byte carving & binary signature detection | CI (`ubuntu-latest`) + optional local |
-| **Kani Bounded Model Checking** | `cargo kani -p flashpulse-core` | **20 `#[kani::proof]` harnesses** across `aligned_buffer` (2), `carving` (3), `validation` (5), `worker_fsm` (1), `path_guard` (4), `approval_fsm` (3), `telemetry_math` (1), and `privacy` (1) | CI (`ubuntu-latest`, Kani `0.68.0`) + optional local |
+| **Kani Bounded Model Checking** | `cargo kani -p flashpulse-core` | **24 `#[kani::proof]` harnesses** across `aligned_buffer` (2), `carving` (3), `validation` (6, incl. Time Machine byte scanner), `worker_fsm` (1), `path_guard` (4), `approval_fsm` (3), `telemetry_math` (1), and `privacy` (4, incl. **3 2-safety non-interference proofs**) | CI (`ubuntu-latest`, Kani `0.68.0`) + optional local |
+| **Async Protocol & Parser Fuzzing** | [`docs/formal/FormatProtocol.tla`](docs/formal/FormatProtocol.tla) & [`fuzz/`](fuzz/README.md) | TLA+ hot-plug/timeout choreography model (`FormatProtocol.cfg`) + **4** libFuzzer targets (`fuzz_validators`, `fuzz_path_guard`, `fuzz_os_topology_parsers`, `fuzz_carving_jpeg_exif`) | Local (TLC / `cargo +nightly fuzz`) |
+| **Mutation Testing & Supply Chain** | `cargo mutants` & `cargo deny check` / `npm audit --omit=dev` | **270** security-core mutants reduced from **65 → 11** misses (**0** missed in `approval_fsm`, `worker_fsm`, `privacy`); `deny.toml` (`rusqlite 0.44`) & `npm` show **0** known CVEs | Local (`verify-all.sh` runs `cargo-deny` + `npm audit`) |
 | **Frontend Diagnostics, Tests & Build** | `npm run check && npm test && npm run build` | `svelte-check` (**0** errors/warnings), Vitest (**10** safety/byte-format specs), Vite production bundle | CI (`ubuntu-latest`) + `verify-all.sh` |
 | **Static Security & PII Hygiene Gate** | Python gate in `verify-all.sh` | Asserts **0** `chmod 666`, **0** `{@html` XSS sinks in `src/`, **0** `Command::new("git")`, **0** home-path leaks, **0** `BrowserMock` in `dist/` | `verify-all.sh` |
 
 <details>
-<summary>Optional local setup commands for Miri & Kani</summary>
+<summary>Optional local setup commands for Miri, Kani, TLA+, Mutants & Fuzzing</summary>
 
 ```bash
+# Exhaustive Loom thread interleavings (runs cleanly on stable Rust)
+RUSTFLAGS="--cfg loom" cargo test -p flashpulse-core --lib loom_tests
+
+# Supply-chain CVE, license, and source policy
+cargo deny check
+
 # Nightly Miri (Undefined Behavior & strict provenance)
 rustup toolchain install nightly --component miri
 MIRIFLAGS="-Zmiri-disable-isolation" PROPTEST_CASES=16 cargo +nightly miri test -p flashpulse-core
@@ -218,6 +228,15 @@ MIRIFLAGS="-Zmiri-disable-isolation" PROPTEST_CASES=16 cargo +nightly miri test 
 # Kani (Bounded Model Checking — tested with kani-verifier 0.68.0)
 cargo install --locked kani-verifier && cargo kani setup
 cargo kani -p flashpulse-core --output-format=terse
+
+# Mutation testing on security-critical modules (cargo install cargo-mutants)
+cargo mutants -p flashpulse-core --jobs 4 --timeout 15 --exclude-re "(kani_proofs|worker_lifecycle_transitions)" \
+  -f crates/flashpulse-core/src/approval_fsm.rs -f crates/flashpulse-core/src/worker_fsm.rs \
+  -f crates/flashpulse-core/src/privacy.rs -f crates/flashpulse-core/src/aligned_buffer.rs -f crates/flashpulse-core/src/path_guard.rs
+
+# Async TLA+ spec & libFuzzer targets
+java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC -config docs/formal/FormatProtocol.cfg docs/formal/FormatProtocol.tla
+cargo +nightly fuzz run fuzz_validators -- -max_total_time=30
 ```
 
 </details>

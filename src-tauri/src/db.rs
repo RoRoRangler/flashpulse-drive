@@ -1,13 +1,12 @@
 // SQLite database for health history tracking
 
-use once_cell::sync::OnceCell;
 use rusqlite::{params, Connection, Result};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use crate::types::DriveHealth;
 
-static DB: OnceCell<Mutex<Connection>> = OnceCell::new();
+static DB: OnceLock<Mutex<Connection>> = OnceLock::new();
 
 pub fn migrate_legacy(source: &std::path::Path, target: &std::path::Path) -> anyhow::Result<()> {
     let temp = tempfile::NamedTempFile::new_in(
@@ -474,7 +473,12 @@ pub fn get_session_delta_report(
                ORDER BY timestamp DESC
                LIMIT 1"#,
             params![mount_point],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
+                ))
+            },
         )
         .ok();
 

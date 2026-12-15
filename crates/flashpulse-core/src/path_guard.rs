@@ -587,7 +587,47 @@ mod tests {
         assert!(check_canonical_deletion_path("/System/Library/Extensions", None).is_err());
         assert!(check_canonical_deletion_path("/private/etc/passwd", None).is_err());
         assert!(check_canonical_deletion_path("/Volumes/USB", None).is_err());
+        assert!(check_canonical_deletion_path("/Volumes//USB/", None).is_err());
         assert!(check_canonical_deletion_path("/Users/demo", Some("/Users/demo")).is_err());
+        assert!(check_canonical_deletion_path("/Users/demo/", Some("/Users/demo/")).is_err());
+        assert!(check_canonical_deletion_path("/Users/demo/ok.txt", Some("")).is_ok());
+
+        // Exercise raw lexical traversal, relative paths, NUL bytes, and wrapper APIs directly
+        assert!(validate_raw_deletion_path("").is_err());
+        assert!(validate_raw_deletion_path("relative/path").is_err());
+        assert!(validate_raw_deletion_path("/Users/demo/\0file").is_err());
+        assert!(validate_raw_deletion_path("/Users/demo/../etc/passwd").is_err());
+        assert!(validate_raw_deletion_path("/..").is_err());
+        assert!(validate_raw_deletion_path("/Users/demo/..").is_err());
+        assert!(validate_raw_deletion_path("/Users/demo/.a/ok").is_ok());
+        assert!(validate_raw_deletion_path("/Users/demo/a.b/ok").is_ok());
+        assert!(validate_raw_deletion_path("/Users/demo/foo.").is_ok());
+        assert!(validate_raw_deletion_path("/Users/.x").is_ok());
+        assert!(
+            check_canonical_deletion_path("/Volumes/USB/MyHome", Some("/Volumes/USB/MyHome"))
+                .is_err()
+        );
+        assert!(check_canonical_deletion_path("/home/alice/.config", None).is_err());
+        assert!(check_canonical_deletion_path("/home/alice/Desktop", None).is_err());
+        assert!(validate_raw_deletion_path("/Users/demo/..hidden").is_ok());
+        assert!(validate_raw_deletion_path("/Users/demo/a..b").is_ok());
+
+        assert!(
+            validate_deletion_path_policy("/Users/demo/../etc/passwd", "/etc/passwd", None)
+                .is_err()
+        );
+        assert!(validate_deletion_path_policy(
+            "/Users/demo/Documents",
+            "/Users/demo/Documents",
+            Some("/Users/demo")
+        )
+        .is_err());
+        assert!(validate_deletion_path_policy(
+            "/Volumes/USB/DCIM/a.jpg",
+            "/Volumes/USB/DCIM/a.jpg",
+            None
+        )
+        .is_ok());
     }
 
     #[test]
@@ -651,8 +691,23 @@ mod tests {
             Some("/home/demo")
         )
         .is_ok());
+        assert!(
+            check_canonical_deletion_path("/home/demo/.local/share/app", Some("/home/demo"))
+                .is_ok()
+        );
+        assert!(
+            check_canonical_deletion_path("/home/demo/.config/app", Some("/home/demo")).is_ok()
+        );
         assert!(check_canonical_deletion_path(
             "/run/media/demo/SDCARD/DCIM/IMG_0001.JPG",
+            Some("/home/demo")
+        )
+        .is_ok());
+        assert!(
+            check_canonical_deletion_path("/run/media/demo/SDCARD///", Some("/home/demo")).is_err()
+        );
+        assert!(check_canonical_deletion_path(
+            "/run/media///demo//SDCARD/file",
             Some("/home/demo")
         )
         .is_ok());
@@ -661,14 +716,24 @@ mod tests {
 
     #[test]
     fn test_recovery_dest_and_filename_guards() {
+        for &root in ["/", "/Users", "/Volumes"].iter() {
+            assert!(validate_recovery_dest_policy(root).is_err());
+        }
         for &pfx in FORBIDDEN_RECOVERY_DEST_PREFIXES {
             assert!(check_recovery_dest_policy(pfx).is_err());
+            assert!(validate_recovery_dest_policy(pfx).is_err());
         }
-        assert!(check_recovery_dest_policy("/Users/demo/Recovered").is_ok());
+        assert!(validate_recovery_dest_policy("/Users/demo/Recovered").is_ok());
         assert_eq!(
             sanitize_recovery_filename("../../evil.jpg").unwrap(),
             "evil.jpg"
         );
+        assert_eq!(
+            sanitize_recovery_filename_bounds(b"  foo\\bar.jpg/\\  ")
+                .map(|(s, e)| &b"  foo\\bar.jpg/\\  "[s..e]),
+            Ok(&b"bar.jpg"[..])
+        );
+        assert!(sanitize_recovery_filename_bounds(b"   ").is_err());
         assert!(sanitize_recovery_filename("").is_err());
         assert!(sanitize_recovery_filename(".").is_err());
         assert!(sanitize_recovery_filename("..").is_err());

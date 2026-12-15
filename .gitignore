@@ -37,6 +37,8 @@ src-tauri/WixTools/
 # Test artifacts
 .strata_bench_tmp
 .flashpulse_bench_tmp
+mutants.out/
+mutants.out.old/
 
 # Logs
 *.log

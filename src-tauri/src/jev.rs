@@ -1,7 +1,6 @@
 // Multi-Provider BYOK Decision Engine Integration (TypeSafe JEV System One default)
 // Deep drive telemetry second-opinions & 100% offline local silicon heuristics
 
-use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::Write;
@@ -11,7 +10,7 @@ use std::{
     collections::VecDeque,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Mutex,
+        LazyLock, Mutex,
     },
     time::Instant,
 };
@@ -136,8 +135,8 @@ pub struct AdvisorTelemetryEntry {
     pub error_message: Option<String>,
 }
 
-static TELEMETRY_LOG: Lazy<Mutex<VecDeque<AdvisorTelemetryEntry>>> =
-    Lazy::new(|| Mutex::new(VecDeque::new()));
+static TELEMETRY_LOG: LazyLock<Mutex<VecDeque<AdvisorTelemetryEntry>>> =
+    LazyLock::new(|| Mutex::new(VecDeque::new()));
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 fn record(mut entry: AdvisorTelemetryEntry, start: Instant) {

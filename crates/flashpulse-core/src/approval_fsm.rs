@@ -309,7 +309,7 @@ mod kani_proofs {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(loom)))]
 mod tests {
     use super::*;
     use proptest::prelude::*;
@@ -328,17 +328,184 @@ mod tests {
             size: 1024,
             media_uuid: Some("UUID-1".into()),
         };
-        let mut slot = Some(ApprovalTicket {
+
+        // Valid happy path consumes ticket once and blocks replay
+        let mut ok_slot = Some(ApprovalTicket {
+            token: "tok".into(),
+            operation: "format".into(),
+            scope: 64u32,
+            media: media.clone(),
+        });
+        assert_eq!(
+            consume_approval_ticket(&mut ok_slot, "tok", "format", &64u32, 59, || Ok(
+                media.clone()
+            )),
+            Ok(media.clone())
+        );
+        assert!(ok_slot.is_none());
+        assert!(
+            consume_approval_ticket(&mut ok_slot, "tok", "format", &64u32, 0, || Ok(
+                media.clone()
+            ))
+            .is_err()
+        );
+
+        // Wrong token, operation, scope, expired TTL (>=60), and media swap all reject + burn slot
+        let mut wrong_tok = Some(ApprovalRecord {
+            token: 1u8,
+            operation: 2u8,
+            scope: 3u8,
+            media: 4u8,
+        });
+        assert_eq!(
+            consume_approval_generic::<u8, u8, u8, u8, ()>(
+                &mut wrong_tok,
+                &9,
+                &2,
+                &3,
+                0,
+                60,
+                || Ok(4)
+            ),
+            Err(ApprovalConsumeError::TokenMismatch)
+        );
+        let mut wrong_op = Some(ApprovalRecord {
+            token: 1u8,
+            operation: 2u8,
+            scope: 3u8,
+            media: 4u8,
+        });
+        assert_eq!(
+            consume_approval_generic::<u8, u8, u8, u8, ()>(
+                &mut wrong_op,
+                &1,
+                &9,
+                &3,
+                0,
+                60,
+                || Ok(4)
+            ),
+            Err(ApprovalConsumeError::OperationMismatch)
+        );
+        let mut wrong_scope = Some(ApprovalRecord {
+            token: 1u8,
+            operation: 2u8,
+            scope: 3u8,
+            media: 4u8,
+        });
+        assert_eq!(
+            consume_approval_generic::<u8, u8, u8, u8, ()>(
+                &mut wrong_scope,
+                &1,
+                &2,
+                &9,
+                0,
+                60,
+                || Ok(4)
+            ),
+            Err(ApprovalConsumeError::ScopeMismatch)
+        );
+        let mut wrong_media = Some(ApprovalRecord {
+            token: 1u8,
+            operation: 2u8,
+            scope: 3u8,
+            media: 4u8,
+        });
+        assert_eq!(
+            consume_approval_generic::<u8, u8, u8, u8, ()>(
+                &mut wrong_media,
+                &1,
+                &2,
+                &3,
+                0,
+                60,
+                || Ok(9)
+            ),
+            Err(ApprovalConsumeError::MediaIdentityMismatch)
+        );
+
+        let mut expired_slot = Some(ApprovalTicket {
             token: "tok".into(),
             operation: "format".into(),
             scope: 64u32,
             media: media.clone(),
         });
         assert!(
-            consume_approval_ticket(&mut slot, "tok", "format", &64u32, 60, || Ok(media.clone()))
-                .is_err()
+            consume_approval_ticket(&mut expired_slot, "tok", "format", &64u32, 60, || Ok(
+                media.clone()
+            ))
+            .is_err()
         );
-        assert!(slot.is_none());
+        assert!(expired_slot.is_none());
+    }
+
+    #[test]
+    fn test_guarded_format_strict_order_and_fail_closed() {
+        use std::cell::RefCell;
+
+        struct TraceRunner {
+            fail_at: &'static str,
+            steps: RefCell<Vec<&'static str>>,
+        }
+        impl FormatRunner<&'static str> for TraceRunner {
+            fn revalidate(&self) -> Result<(), &'static str> {
+                let count = self
+                    .steps
+                    .borrow()
+                    .iter()
+                    .filter(|&&s| s == "reval")
+                    .count()
+                    + 1;
+                self.steps.borrow_mut().push("reval");
+                if (count == 1 && self.fail_at == "reval1")
+                    || (count == 2 && self.fail_at == "reval2")
+                    || (count == 3 && self.fail_at == "reval3")
+                {
+                    Err("reval_fail")
+                } else {
+                    Ok(())
+                }
+            }
+            fn authorize(&self, _args: &[&str]) -> Result<(), &'static str> {
+                self.steps.borrow_mut().push("auth");
+                if self.fail_at == "auth" {
+                    Err("auth_fail")
+                } else {
+                    Ok(())
+                }
+            }
+            fn unmount(&self) -> Result<(), &'static str> {
+                self.steps.borrow_mut().push("unmount");
+                if self.fail_at == "unmount" {
+                    Err("unmount_fail")
+                } else {
+                    Ok(())
+                }
+            }
+            fn write(&self, _args: &[&str]) -> Result<(), &'static str> {
+                self.steps.borrow_mut().push("write");
+                Ok(())
+            }
+        }
+
+        let ok_runner = TraceRunner {
+            fail_at: "",
+            steps: RefCell::new(Vec::new()),
+        };
+        assert_eq!(guarded_format(&ok_runner, &[]), Ok(()));
+        assert_eq!(
+            *ok_runner.steps.borrow(),
+            vec!["reval", "auth", "reval", "unmount", "reval", "write"]
+        );
+
+        for stage in ["reval1", "auth", "reval2", "unmount", "reval3"] {
+            let runner = TraceRunner {
+                fail_at: stage,
+                steps: RefCell::new(Vec::new()),
+            };
+            assert!(guarded_format(&runner, &[]).is_err());
+            assert!(!runner.steps.borrow().contains(&"write"));
+        }
     }
 
     proptest! {
@@ -376,5 +543,61 @@ mod tests {
             prop_assert!(slot.is_none());
             prop_assert_eq!(ok, t1 == t2 && s1 == s2 && elapsed < APPROVAL_TTL_SECS);
         }
+    }
+}
+
+#[cfg(all(test, loom))]
+mod loom_tests {
+    use super::*;
+
+    #[test]
+    fn loom_single_use_approval_slot_concurrent_race() {
+        loom::model(|| {
+            let slot = loom::sync::Arc::new(loom::sync::Mutex::new(Some(ApprovalRecord {
+                token: 42u128,
+                operation: 1u8,
+                scope: 64u64,
+                media: 7u64,
+            })));
+            let slot_t1 = loom::sync::Arc::clone(&slot);
+
+            let t1 = loom::thread::spawn(move || {
+                let mut guard = slot_t1.lock().expect("slot lock");
+                consume_approval_generic(
+                    &mut guard,
+                    &42u128,
+                    &1u8,
+                    &64u64,
+                    10,
+                    APPROVAL_TTL_SECS,
+                    || Ok::<u64, ()>(7u64),
+                )
+            });
+
+            let r_main = {
+                let mut guard = slot.lock().expect("slot lock");
+                consume_approval_generic(
+                    &mut guard,
+                    &42u128,
+                    &1u8,
+                    &64u64,
+                    10,
+                    APPROVAL_TTL_SECS,
+                    || Ok::<u64, ()>(7u64),
+                )
+            };
+            let r_thread = t1.join().expect("thread 1 joined");
+
+            let ok_count = usize::from(r_main.is_ok()) + usize::from(r_thread.is_ok());
+            assert_eq!(ok_count, 1);
+            if r_main.is_ok() {
+                assert_eq!(r_main, Ok(7));
+                assert_eq!(r_thread, Err(ApprovalConsumeError::MissingApproval));
+            } else {
+                assert_eq!(r_thread, Ok(7));
+                assert_eq!(r_main, Err(ApprovalConsumeError::MissingApproval));
+            }
+            assert!(slot.lock().expect("slot lock").is_none());
+        });
     }
 }

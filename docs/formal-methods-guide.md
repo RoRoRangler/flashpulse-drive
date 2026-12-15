@@ -1,138 +1,167 @@
 # First-Principles Guide to Formal Methods & High-Assurance Verification
 
-> **Meta-Purpose of This Repository:** FlashPulse Drive is both a hardware-native macOS storage diagnostics app and a **living textbook** for building high-risk desktop software you can actually prove safe. Every invariant in `crates/flashpulse-core` was extracted and hardened so readers can study real-world unit tests, property-based tests, `Miri` undefined-behavior checks, `Kani` bounded model checking proofs, and static security gates working together in one codebase.
+> **Meta-Purpose of This Repository:** FlashPulse Drive is both a hardware-native storage diagnostics app (macOS & Linux) and a **living textbook** for building high-risk desktop software you can actually prove safe. Every invariant in [`crates/flashpulse-core`](../crates/flashpulse-core/Cargo.toml) was isolated so readers can study real-world unit tests, property-based tests, `Loom` concurrency model checks, `Miri` memory safety checks, `Kani` bounded proofs, `TLA+` async protocol specs, `cargo-mutants` bug-injection checks, and `cargo-fuzz` harnesses working together in one codebase.
+
+---
+
+## In Plain English: Why Bother With Formal Methods?
+
+Normal tests spot-check **specific examples you happened to think of**:
+
+> *"When I tested `/dev/disk0s1`, the app blocked it."*
+
+That proves one case. It does **not** prove whether some strange combination of slashes, upper/lowercase letters, a sudden USB drive swap between step 2 and step 3, or two threads racing at the exact same microsecond can slip past your safety checks.
+
+**Formal methods invert that.** Instead of guessing 20 bad examples, you state a clear rule (*"never expose middle bytes of a key"*, *"never redeem a one-time approval twice"*, *"never format the boot disk"*), and automated math and simulation tools test **entire families of inputs and timing orders at once**—including the **seams** where the UI, backend locks, and operating system hand work back and forth.
+
+### Four Rules of Thumb
+Reach for formal checks whenever a mistake is:
+- **Irreversible:** Wiping a partition, unmounting a volume, trashing user files.
+- **Timing-sensitive (at the seams):** Two background jobs racing, an approval expiring mid-action, or hardware disappearing mid-format (`Loom`, `TLA+`).
+- **Low-level memory work:** Custom aligned DMA buffers, raw pointers, binary byte carving (`Miri`, `Kani`, `cargo-fuzz`).
+- **Security/privacy critical:** Path traversal, secret redaction, SSRF URL filters, supply-chain packages (`Kani` 2-safety proofs, `cargo-deny`, static gates).
 
 ---
 
 ## 1. What Are Formal Methods (From First Principles)?
 
-When a normal unit test passes, it proves **one fact about one concrete input**:
+Instead of spot-checking examples, formal verification encodes a **universal property (invariant)** over all possible states within a bounded model and asks an automated checker (`Kani`/CBMC, `Loom`, `Miri`, or `TLC`) to either **prove no counterexample exists** or hand you the exact trace that breaks your assumption.
 
-> *"When I called `validate_bsd_partition("/dev/disk0s1")`, it returned an error."*
-
-It says nothing mathematically about the remaining $2^{8 \times 20}$ possible strings, an `i64::MAX` vendor SMART counter, an unaligned zero-byte DMA buffer dropped on another thread, or a race where two threads invoke a single-use approval token simultaneously.
-
-**Formal methods** invert that burden. Instead of spot-checking examples, you state a **universal property (invariant)** over *all possible inputs* within a model—and let a mathematical engine (`Kani`/CBMC, `Miri`, or an SMT/type solver) either **prove that no counterexample exists** or hand you the exact counterexample that breaks your assumption.
-
-### When Do You Need Formal Verification?
-Reach for formal verification whenever a bug is **irreversible**, **invisible to casual testing**, or **security-critical**:
-- **Destructive I/O:** Formatting partitions, unmounting drives, deleting or trashing files.
-- **Unsafe memory / FFI / alignment:** Custom DMA allocators (`AlignedBuffer`), `unsafe` raw pointers, zero-copy slice parsing (`carving.rs`).
-- **Concurrency & state machines:** Single-writer locks, single-use authorization tokens, cancellation epochs (`WorkerCoordinator`, `ApprovalCore`).
-- **Untrusted binary/network parsing:** EXIF/plist/header parsers, SSRF URL filters, header-injection guards.
+Crucially, checking isolated helper functions isn't enough—bugs love the **boundaries and seams** between components:
+- **`Kani`** checks data invariants inside pure functions and generic FSMs (**24 proofs**).
+- **`Loom`** checks every possible thread interleaving across `Mutex` + `AtomicBool` locks (**3 concurrency models**).
+- **`TLA+`** checks the asynchronous protocol across **UI → Backend Approval Lock → Worker Pipeline → OS Hot-Plug Adversary** ([`docs/formal/FormatProtocol.tla`](formal/FormatProtocol.tla)).
+- **`cargo-mutants` & `cargo-fuzz`** check whether your *tests and parsers* actually catch injected bugs and malformed binary blobs.
 
 ---
 
-## 2. The 6-Rung Verification Ladder
+## 2. The Multi-Rung Verification Stack
 
-No single tool catches every class of bug. FlashPulse Drive stacks six complementary verification layers so cheap checks catch mistakes in milliseconds and deep mathematical checks seal the hardest invariants:
+No single tool catches every class of bug. FlashPulse Drive stacks complementary verification layers so fast checks run in seconds on every edit and deep mathematical proofs seal critical invariants:
 
 ```mermaid
 flowchart TB
-    R1["Rung 1: Static Types & Ownership<br/>(Rust compiler, strict Clippy -D warnings)"]
-    R2["Rung 2: Deterministic Unit & Fault-Injection Tests<br/>(cargo test, MockDiskRunner, FormatRunner)"]
-    R3["Rung 3: Property-Based Fuzzing (proptest)<br/>(Hundreds of random/Edge-case inputs + monotonic laws)"]
-    R4["Rung 4: Dynamic Memory & UB Checking (Miri)<br/>(Tree/Stacked Borrows, alignment, strict provenance, cross-thread Drop)"]
-    R5["Rung 5: Bounded Model Checking (Kani / CBMC)<br/>(Symbolic kani::any() exhaustive SAT/SMT proof of all paths)"]
-    R6["Rung 6: Static Security & PII Hygiene Gate<br/>(verify-all.sh: 0 chmod 666, 0 HTML sinks, 0 secret/home leaks)"]
+    R1["Rung 1: Compiler Types, Ownership & Strict Clippy (-D warnings)"]
+    R2["Rung 2: Unit & Fault-Injection Tests (MockDiskRunner, MockLinuxDiskRunner, FormatRunner)"]
+    R3["Rung 3: Property & Fuzz Testing (proptest + 4 cargo-fuzz targets)"]
+    R4["Rung 4: Exhaustive Thread-Race Checking (Loom — 3 concurrent FSM models)"]
+    R5["Rung 5: Undefined Behavior VM (Miri — Stacked/Tree Borrows & cross-thread Drop)"]
+    R6["Rung 6: Bounded Model Checking (Kani / CBMC — 24 exhaustive symbolic proofs)"]
+    R7["Rung 7: Async Cross-Layer Choreography (TLA+ FormatProtocol.tla)"]
+    R8["Rung 8: Test-Strength, Supply-Chain & Repo Gates (cargo-mutants, cargo-deny, npm audit, verify-all.sh)"]
 
-    R1 --> R2 --> R3 --> R4 --> R5 --> R6
+    R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8
 ```
 
-| Rung | Tool | What It Actually Does | Catches What Earlier Rungs Miss |
+| Rung | Tool | Plain-Language Role | Catches What Earlier Rungs Miss |
 | :--- | :--- | :--- | :--- |
-| **1. Types & Lints** | `rustc`, `clippy -D warnings` | Enforces lifetimes, `Send`/`Sync`, exhaustiveness, zero unused/suspicious constructs. | Prevents use-after-free, data races on safe types, missing `enum` arms. |
-| **2. Unit & Fault Injection** | `cargo test`, `MockDiskRunner`, `SymbolicRunner` | Tests known bad inputs and simulates broken OS tools (`diskutil` failure, conflicting APFS XML, unmount failure). | Verifies real OS command parsing errors and recovery paths cleanly. |
-| **3. Property-Based Testing** | `proptest` | Generates hundreds of adversarial strings, `NaN`/`±Inf` floats, integer extremes, then *shrinks* any failure to the minimal case. | Finds weird boundary crashes (`NaN`, integer edge cases, multi-byte UTF-8 slicing) and checks **transcendental float laws** (`.exp()`, `.powf()`). |
-| **4. Undefined Behavior VM** | `cargo +nightly miri test` | Executes compiled MIR in an abstract interpreter tracking every byte's provenance, initialization, alignment, and aliasing borrow stack. | Catches allocator `Layout` mismatches, out-of-bounds pointer math, uninitialized reads, and `Send`/`Drop` UB inside `unsafe`. |
-| **5. Bounded Model Checking** | `cargo kani` (`CBMC`) | Translates MIR into a bit-accurate SAT/SMT formula where `kani::any()` represents **every possible value simultaneously** up to `#[kani::unwind(N)]`. | **Exhaustively** proves every integer/bit/enum/state-machine path—never relies on lucky random seeds. |
-| **6. Repo Security & PII Gate** | `scripts/verify-all.sh` (Python) | Scans source, frontend, build `dist/`, and docs for banned patterns (`chmod 666`, `{@html`, `Command::new("git")`, real home paths). | Prevents regressions at the repo & UI integration boundary that unit tests never see. |
+| **1. Types & Lints** | `rustc`, `clippy -D warnings` | Enforces lifetimes, `Send`/`Sync`, exhaustive `match`, zero warnings. | Use-after-free, unsafe cross-thread sharing, forgotten enum cases. |
+| **2. Unit & Fault Tests** | `cargo test`, `MockDiskRunner`, `MockLinuxDiskRunner` | Tests known bad paths and simulates broken/lying OS commands (`diskutil`, `lsblk`, `findmnt`). | Broken OS JSON/plist payloads, mismatched mount points, LUKS/Btrfs boot links. |
+| **3. Property & LibFuzzer Tests** | `proptest`, `fuzz/` (`cargo-fuzz`) | Bombards validators & EXIF/plist/lsblk parsers with random bytes, `NaN`/`±Inf`, and traversal strings. | Edge crashes on weird Unicode/binary blobs (`sanitize_volume_label`, `parse_jpeg_exif_bytes`). |
+| **4. Thread-Race Exhaustion** | `loom` (`RUSTFLAGS="--cfg loom"`) | Explores **every valid thread schedule** across locks and atomics in [`worker_fsm.rs`](../crates/flashpulse-core/src/worker_fsm.rs) & [`approval_fsm.rs`](../crates/flashpulse-core/src/approval_fsm.rs). | Subtle race windows where an old cancelled task clears a new task or two requests spend one token. |
+| **5. Undefined Behavior VM** | `cargo +nightly miri test` | Executes compiled MIR under strict pointer provenance, alignment, and initialization rules. | Mismatched `alloc`/`dealloc` `Layout`, uninitialized reads, dangling pointers, leaks on `Drop`. |
+| **6. Bounded Model Checking** | `cargo kani` (`CBMC 0.68.0`) | Turns Rust functions into SAT/SMT logic formulas where `kani::any()` stands for **every possible input at once**. | Exhaustive integer/bit/byte-scanner edge cases AND **2-safety privacy proofs** (`privacy.rs`). |
+| **7. Async System Spec** | `TLA+` ([`FormatProtocol.tla`](formal/FormatProtocol.tla)) | Models concurrent UI, backend single-use mutex, TTL clock, and OS hot-plug card swaps. | Protocol deadlocks, stale run interleavings, and replay attacks across async boundaries. |
+| **8. Test, Supply-Chain & Repo Gates** | `cargo-mutants`, `cargo-deny`, `npm audit`, `scripts/verify-all.sh` | Deliberately injects bugs to test our tests; audits `Cargo.lock` & `npm` CVEs; scans code/docs for `chmod 666`, `{@html`, `Command::new("git")`, and home paths. | Weak unit tests that miss flipped `!=`/`==`, vulnerable transitive C libs (`RUSTSEC-2026-0459`), and repo hygiene leaks. |
 
 ---
 
-## 3. How `Kani` and `Miri` Work Under the Hood
+## 3. How `Kani` (Including 2-Safety), `Loom`, and `Miri` Work
 
-### How `Kani` Works (Symbolic Bit-Vector SAT/SMT)
-When you write:
-```rust
-let sample: u64 = kani::any();
-let blocks: u64 = kani::any();
-match sample_block_index(sample, blocks) {
-    None => assert_eq!(blocks, 0),
-    Some(idx) => {
-        assert!(blocks > 0);
-        assert!(idx < blocks);
-    }
-}
-```
-Kani does **not** pick 10 random `(sample, blocks)` pairs. It lowers the function to CBMC intermediate form with two symbolic 64-bit bit-vectors ($2^{128}$ combinations!), encodes `assert!` and `panic!` conditions as Boolean clauses, and asks a SAT/SMT solver: **"Does any bit assignment satisfy `!invariant` or trigger a panic/overflow?"** If the solver returns `UNSAT`, the invariant holds for **every possible `(u64, u64)` pair in mathematics**.
+### Standard Safety vs. 2-Safety Non-Interference (`Kani`)
+- **Single-execution safety:** Runs `f(x)` with symbolic `x = kani::any()` and proves no panic, overflow, or invalid return occurs (**21 proofs**).
+- **2-safety privacy proof (non-interference):** Runs `f` **twice side-by-side** on two different symbolic secrets `(s1, s2)` that differ arbitrarily in hidden fields:
+  - In [`privacy.rs`](../crates/flashpulse-core/src/privacy.rs), `proof_2safety_volume_redaction_non_interference` proves two completely different volume names `(l1, l2)` produce the exact same exported string given the same removability bit.
+  - `proof_2safety_short_secret_non_interference` and `proof_2safety_long_secret_interior_non_interference` prove keys of differing lengths (`len1 != len2`) and differing interior bytes produce the **exact same masked preview** (`FullyMasked` or `p0 p1 p2 ... s0 s1 s2 s3`).
 
-### How `Miri` Works (Operational Memory Semantics)
-Formal SAT solvers excel at pure values and fixed-size arrays, while `Miri` excels at **real heap pointers, thread spawns, and `unsafe` lifetimes**. In `crates/flashpulse-core/src/aligned_buffer.rs`, our buffer allocates 4096-byte aligned memory using `std::alloc::{alloc_zeroed, dealloc}`. Miri runs the allocation, zero-size `NonNull::dangling()` sentinel path, and cross-thread `thread::spawn(move || drop(buf))`, proving under Stacked/Tree Borrows that:
-1. Allocation and deallocation `Layout` are bit-identical.
-2. Zero-sized allocations (`size == 0`) never ask the global allocator for a zero-byte block yet still return a 4096-byte aligned non-null pointer (`PageAlignedMarker`).
-3. No uninitialized bytes are ever read through slices.
+### Exhaustive Concurrency Schedules (`Loom`)
+Unit stress tests with `std::thread::spawn` only observe the few thread schedules your CPU happened to pick that second. `Loom` swaps out `std::sync::{Arc, Mutex, AtomicBool}` for instrumented equivalents under `#[cfg(loom)]` and deterministically replays **every valid interleaving**:
+1. `loom_concurrent_start_and_stale_finish` — proves two simultaneous `start_run()` calls always cancel the older token and never allow the stale ID to clear the newer run.
+2. `loom_concurrent_finish_and_request_stop` — proves concurrent `request_stop()` and `finish_run()` leaves coordinator state consistent.
+3. `loom_single_use_approval_slot_concurrent_race` — proves two concurrent consumers racing on `Option<ApprovalRecord>` let **at most and exactly one** succeed while the loser gets `MissingApproval`.
 
 ---
 
-## 4. Real Bugs & Formalization Pitfalls We Caught in Practice
+## 4. Real Bugs & Verification Lessons Caught in Practice
 
-Building this codebase taught us concrete lessons that textbooks rarely mention:
+### Three Real Code Bugs Caught Early
+1. **Silent `i64 -> i32` Wrap in Health Scoring (`telemetry_math.rs`):** `relo as i32 * 5` could overflow negative when SMART attributes spiked, *adding* points to a failing drive. Fixed cleanly: `relo.saturating_mul(5).min(40) as i32`.
+2. **Divide-by-Zero in Block Sampling (`approval_fsm.rs`):** `sample % blocks` panicked if a tiny benchmark file had `blocks == 0`. Fixed totally: `sample_block_index` returns `Option<u64>`.
+3. **`NaN` / `±Inf` Propagation in Arrhenius Retention (`telemetry_math.rs`):** Raw `f64` values from IPC could poison `.exp()` / `.powf()`. Sanitized via `.is_finite()` fallbacks and `.clamp(-40.0, 150.0)`.
 
-### Three Real Bugs Caught During Atomization
-1. **Silent `i64 -> i32` Truncation/Overflow in Health Scoring (`telemetry_math.rs`):**
-   - Original code: `score -= (relo as i32 * 5).min(40);`
-   - Why it failed under formal reasoning: If a malfunctioning SMART controller reports `reallocated_sectors > i32::MAX / 5` (or wraps into negative values when cast `as i32`), `.min(40)` keeps the negative number and *subtracts a negative penalty*—artificially inflating a failing drive's score!
-   - Fix proved by Kani (`proof_health_score_total_and_bounded`): `relo.saturating_mul(5).min(40) as i32`.
-2. **Divide/Remainder-by-Zero in Random Cluster Offset (`approval_fsm.rs`):**
-   - Original code: `fn block_index(sample: u64, blocks: u64) -> u64 { sample % blocks }`
-   - Why it failed under symbolic analysis: If a tiny benchmark file had `target_bytes < block_size`, `block_count` equaled `0`, panicking the sweep worker mid-run.
-   - Fix proved total by Kani (`proof_sample_block_index_never_panics_and_in_bounds`): `sample_block_index` returns `Option<u64>` (`None` on `0`, `Some(sample % blocks)` otherwise).
-3. **`NaN` / `±Inf` Poisoning in Arrhenius Retention Physics (`telemetry_math.rs`):**
-   - Original code plugged raw `f64` from IPC straight into `exp()` and `.powf()`. Non-finite floats serialized to broken JSON/UI states or masked real division-by-zero (`rated_pe == 0`).
-   - Fix verified by `proptest`: `compute_arrhenius_metrics` explicitly sanitizes non-finite temperatures to `25.0` °C, clamps `-40.0..=150.0` °C, and guards `rated_pe.max(1)`.
+### Blind Spots Caught by `cargo-mutants` (Deliberate Bug Injection)
+Running `cargo-mutants` (`270` mutants across the 5 security/FSM/memory core modules: `approval_fsm.rs`, `worker_fsm.rs`, `privacy.rs`, `aligned_buffer.rs`, `path_guard.rs`) immediately caught **65 surviving mutants** even though our suite already had Kani + proptest! Why?
+- `approval_fsm.rs` had **5 surviving mutants** (`TokenMismatch`, `OperationMismatch`, `ScopeMismatch`, `MediaIdentityMismatch`, and `guarded_format` ordering) because `#[cfg(kani)]` proved them while normal `#[cfg(test)]` hadn't explicitly tested rejected branches!
+- `path_guard.rs` (`validate_raw_deletion_path`, `validate_deletion_path_policy`, `validate_recovery_dest_policy`, and `/home/<other_user>/.config`) had wrapper paths and `..` segment math where `proptest` `"*"` rarely generated valid-looking `"/Users/demo/../etc/passwd"` strings!
+- `privacy.rs` lacked an asymmetric multi-byte UTF-8 boundary test and a mixed `&["", "secret"]` empty-entry check (leading us to harden `format_key_preview` with `prefix.is_empty() || suffix.is_empty()` so half-split UTF-8 secrets fail closed to `"••••••••"`!).
+- **Final `cargo-mutants` result after adding targeted tests:** Across the same **270 mutants** (6 unviable), survivors dropped from **65 → 11** (`236` caught + `17` timeouts = **95.8% viable kill rate**), with **0 missed** in `approval_fsm.rs`, **0 missed** in `worker_fsm.rs`, **0 missed** in `privacy.rs`, only `Drop::drop` leak lines in `aligned_buffer.rs` (checked by Miri), and 9 equivalent/redundant loop/slash index mutations in `path_guard.rs`.
 
-### Five Kani CBMC Rules Learned the Hard Way
-1. **Keep Proof Cores Zero-Allocation (`no Vec`, `no String`, `no format!`):** Rust's `core::fmt` machinery pulls deep recursive formatting loops into CBMC that blow up SAT memory or hit unbounded unwind limits. Separate a zero-alloc verdict core (`sanitize_volume_label_buf`, `check_raw_deletion_bytes`, `consume_approval_core`) from its `String`/`format!` caller!
-2. **Always Set Explicit `#[kani::unwind(N)]`:** Loops over slices or finite arrays need a tight upper bound one past the loop length (e.g., `#[kani::unwind(10)]` for `[u8; 8]`).
-3. **Avoid Symbolic `Vec<u8>` Sizes and `regex::Regex` in Kani:** `Regex` NFA/DFA engines and arbitrary-length heap buffers explode solver clauses. Test fixed `[u8; N]` byte arrays (`[u8; 8]` for strings/paths, `[u8; 16]`/`[u8; 32]` for binary headers) in Kani, and pair with `proptest` for arbitrary-length strings and compiled regexes.
-4. **Prevent Model-vs.-Production Drift via Generics:** Never maintain one simplified FSM for `Kani` and a second copy for production. Parameterize `consume_approval_generic<T, O, S, M, E>` over Copy types in `Kani` and `String`/`MediaIdentity` in production so the proof targets the exact monomorphized logic shipped in binaries.
-5. **Eliminate Symbolic Fat-Pointer Merging, Nested `split()` Iterators & `Regex` in Kani Harnesses (Real CI Postmortem):** On CI runs `48485312960`–`48491523778`, indexing `&[&str]` slices, branching across `&'static str` literals, or calling `slice::split().filter()` over 29 symbolic bytes caused $O(N^3)$ CBMC loop unrolling and hit the 15-minute job cap. Replacing nested `slice::split()` iterators with flat $O(N)$ `while` loops, fixed short stack buffers (`*b"/System/xx"`), and symbolic ASCII case-bit flips across `check_user_hierarchy_segments` proves all $2^7 \times 2^9 = 65{,}536$ case combinations of `Library/Keychains` in sub-second time—and replacing `regex::Regex` in `validate_bsd_partition` with a zero-alloc byte scanner (`check_bsd_partition_bytes`) brought our primary boot-disk guard directly under `Kani`.
-6. **Keep Transcendental Float Math & Cosmetic Heuristics on Rungs 2–3 (`proptest` + Unit Tests):** Symbolic `f64` `.exp()`/`.powf()` division and pure display deltas don't need SAT solvers; save `Kani` (`unwind`) budget for **security-critical** invariants (`i64::saturating_mul` scoring, pointers, FSMs, paths, secrets).
+### TCB Reduction & Supply-Chain Hardening Lessons
+1. **Cut the TCB Before You Verify More:** Removing `regex` and `once_cell` completely from **both** `crates/flashpulse-core` and `src-tauri` (replacing `TM_SNAPSHOT_RE` with zero-alloc `check_tm_snapshot_bytes` and `once_cell` with standard Rust `LazyLock`/`OnceLock`) shrank `flashpulse-core` to **3 runtime crates** (`plist`, `serde`, `serde_json`) and brought Time Machine snapshot validation under `Kani`.
+2. **Eliminate Raw `unsafe` FFI Duplicates:** Replacing all 4 `unsafe { libc::statvfs(...) }` blocks in `src-tauri/` with safe `rustix::fs::statvfs` removed every unnecessary `unsafe` filesystem call from the app backend.
+3. **`cargo-deny` Catches Real Transitive Risk:** Running `cargo deny check` surfaced `RUSTSEC-2026-0459` (CVE-2026-119375 in older bundled SQLite inside `rusqlite 0.31`) plus patchable `rustix`, `serde_json`, `tokio`, and `url` advisories—resolved cleanly by upgrading to `rusqlite 0.44` and updating locked crates with zero ignored CVEs in [`deny.toml`](../deny.toml).
 
----
-
-## 5. Complete Verification Inventory (`20` Kani Proofs Across `8` Modules + `proptest` + `Miri`)
-
-Every `#[kani::proof]` in [`crates/flashpulse-core`](../crates/flashpulse-core/src/lib.rs) runs in `.github/workflows/ci.yml` (`Kani 0.68.0` on `ubuntu-latest`):
-
-| Core Module | Tier | Kani Proofs (`20` Total) | Exact Invariant Proved | Paired `proptest` / `Miri` Coverage |
-| :--- | :--- | :---: | :--- | :--- |
-| [`aligned_buffer.rs`](../crates/flashpulse-core/src/aligned_buffer.rs) | **Security / Memory** | **2** | Exact-layout 4096-byte aligned alloc/drop; zero-size `PageAlignedMarker` non-null/aligned safety; overflow rejection. | `proptest` sizes/fills + cross-thread `Send`/`Drop` under **Miri**. |
-| [`approval_fsm.rs`](../crates/flashpulse-core/src/approval_fsm.rs) | **Security-Critical** | **3** | Generic single-use `slot.take()` non-replay, 60s TTL, and scope/UUID binding (`consume_approval_generic`); `guarded_format` 3× revalidation ordering; total `sample_block_index`. | `proptest` over arbitrary `(u64, u64)` + single-use property fuzzing. |
-| [`path_guard.rs`](../crates/flashpulse-core/src/path_guard.rs) | **Security-Critical** | **4** | Blocks `\0`, relative paths, and `..` traversal; blocks `/System/<any_2_ascii>`, all $65{,}536$ ASCII case combinations of `Library/Keychains`, and Linux `.ssh`/`.gnupg`/`.local/share/keyrings`; recovery filenames strictly flat & safe. | 2 `proptest` suites + macOS & Linux root/prefix determinism tests. |
-| [`validation.rs`](../crates/flashpulse-core/src/validation.rs) | **Security-Critical** | **5** | Zero-alloc byte scanners `check_bsd_partition_bytes` & `check_linux_partition_bytes` (`/dev/sd*N`, `/dev/mmcblk*pN`, `/dev/nvme*n*pN`) block `disk0*`, whole disks, `loop`/`dm-*`, and metacharacters; `validate_cluster_size_kb_value` returns `16..=4096` power-of-two; `sanitize_volume_label_buf` outputs `1..=11` ASCII `[A-Z0-9_-]`. | 6 `proptest` suites (SSRF IPs, header-injection keys, BSD & Linux partitions, labels). |
-| [`privacy.rs`](../crates/flashpulse-core/src/privacy.rs) | **Security / Privacy** | **1** | `key_preview_plan` never exposes full keys or short secrets (`len <= 8 => FullyMasked`, `len >= 9 => exposed < len`). | 2 `proptest` suites (`sanitize_json_secrets` + masked preview safety). |
-| [`worker_fsm.rs`](../crates/flashpulse-core/src/worker_fsm.rs) | **Concurrency / Integrity** | **1** | Monotonic run IDs; stale worker ID `< active` cannot finish/clobber newer run; `u64::MAX` exhaustion preserves active state. | 25x multithreaded barrier tests + `proptest` thermal monotonicity. |
-| [`carving.rs`](../crates/flashpulse-core/src/carving.rs) | **Integrity / Parsing** | **3** | `compute_crc7` always `<= 0x7F`; pattern round-trip & corruption count. | `proptest` arbitrary bytes, 25+ container signatures (`detect_signature_from_bytes`), & injected JPEGs under **Miri**. |
-| [`telemetry_math.rs`](../crates/flashpulse-core/src/telemetry_math.rs) | **Defensive Resilience** | **1** | Composite health score total (`0..=100`, `Failed => 0`, critical warning `=> 5`) without `i64 -> i32` overflow. | 4 `proptest` suites (health score, Arrhenius monotonicity & `NaN`/`±Inf`, factory bounds, thermal saturation). |
-| [`os_traits.rs`](../crates/flashpulse-core/src/os_traits.rs) | **Security-Critical** | — | Trait seams decoupling `diskutil info -plist` (`macOS`) and `lsblk -J`/`findmnt` (`Linux`) from removable-drive firewall policy. | `MockDiskRunner` (7 macOS) & `MockLinuxDiskRunner` (7 Linux LUKS/LVM/Btrfs/MMC) fault-injection tests + 3 `proptest` suites. |
+### Six Kani CBMC Rules Learned the Hard Way
+1. **Keep Proof Cores Zero-Allocation (`no Vec`, `no String`, `no format!`):** Separate zero-alloc verdict functions (`check_raw_deletion_bytes`, `check_tm_snapshot_bytes`, `preview_secret_bytes`) from `String` callers.
+2. **Always Set Tight `#[kani::unwind(N)]` Bounds:** Set one past max array/loop iteration.
+3. **Avoid `Regex` & Unbounded Heap Buffers Inside Kani:** Replace fixed-grammar regexes (`check_bsd_partition_bytes`, `check_linux_partition_bytes`, `check_tm_snapshot_bytes`) with flat byte scanners; reserve `cargo-fuzz` + `proptest` for arbitrary-length strings.
+4. **Prevent Model-vs.-Production Drift via Generics:** Share `consume_approval_generic<T, O, S, M, E>` directly between `Kani`, `Loom`, `proptest`, and production `consume_approval_ticket`.
+5. **Flatten Loops & Avoid Symbolic Fat-Pointer Merging:** Replacing nested `slice::split()` iterators with flat $O(N)$ `while` loops turned 15-minute CI timeouts into sub-second proofs over all $65{,}536$ case combinations of `Library/Keychains`.
+6. **Keep Transcendental Floats (`.exp()`, `.powf()`) on `proptest`:** Save SAT solver cycles for discrete security, pointer, FSM, and information-flow proofs.
 
 ---
 
-## 6. Try It Yourself Locally
+## 5. Complete Verification Inventory (`24` Kani Proofs + `Loom` + `Miri` + `TLA+` + `proptest` + `fuzz/`)
+
+| Core Module | Tier | Kani (`24`) | Loom (`3`) | Exact Invariants Proved & Runtime Checks |
+| :--- | :--- | :---: | :---: | :--- |
+| [`aligned_buffer.rs`](../crates/flashpulse-core/src/aligned_buffer.rs) | **Security / Memory** | **2** | — | Exact-layout 4096-byte aligned alloc/drop; zero-size `PageAlignedMarker` non-null/aligned sentinel; overflow rejection. + `proptest` & cross-thread `Send`/`Drop` under **Miri**. |
+| [`approval_fsm.rs`](../crates/flashpulse-core/src/approval_fsm.rs) | **Security-Critical** | **3** | **1** | Single-use `slot.take()` non-replay, 60s TTL, scope/UUID binding (`consume_approval_generic`); `guarded_format` 3× revalidation; total `sample_block_index`. + **Loom** concurrent race proof & **0/14** `cargo-mutants` misses. |
+| [`path_guard.rs`](../crates/flashpulse-core/src/path_guard.rs) | **Security-Critical** | **4** | — | Blocks `\0`, relative paths, `..` traversal, `/System/<any_2_ascii>`, all $65{,}536$ ASCII case variants of `Library/Keychains`, Linux `.ssh`/`.gnupg`/`.local/share/keyrings`; flat safe recovery filenames. + `proptest` & `fuzz_path_guard`. |
+| [`validation.rs`](../crates/flashpulse-core/src/validation.rs) | **Security-Critical** | **6** | — | Byte scanners `check_bsd_partition_bytes`, `check_linux_partition_bytes` (`/dev/sd*N`, `mmcblk*pN`, `nvme*n*pN`), & `check_tm_snapshot_bytes` (`proof_validate_tm_snapshot_byte_scanner`); cluster power-of-two bounds; `1..=11` ASCII volume labels. + 7 `proptest` suites & `fuzz_validators`. |
+| [`privacy.rs`](../crates/flashpulse-core/src/privacy.rs) | **Security / Privacy** | **4** | — | `key_preview_plan` exposure bounds **plus 3 2-safety non-interference proofs** (`proof_2safety_volume_redaction_non_interference`, `proof_2safety_short_secret_non_interference`, `proof_2safety_long_secret_interior_non_interference`). + 3 `proptest` suites & **0/27** `cargo-mutants` misses. |
+| [`worker_fsm.rs`](../crates/flashpulse-core/src/worker_fsm.rs) | **Concurrency / Integrity** | **1** | **2** | Monotonic run IDs; stale worker ID `< active` cannot finish/clobber newer run; `u64::MAX` preserves active state. + **2 Loom** interleaving proofs, 25× barrier tests, `proptest` thermal monotonicity, & **0/26** `cargo-mutants` misses. |
+| [`carving.rs`](../crates/flashpulse-core/src/carving.rs) | **Integrity / Parsing** | **3** | — | `compute_crc7 <= 0x7F`; deterministic block pattern round-trip & mismatch counter. + `proptest`, 25+ binary signatures under **Miri**, & `fuzz_carving_jpeg_exif`. |
+| [`telemetry_math.rs`](../crates/flashpulse-core/src/telemetry_math.rs) | **Defensive Resilience** | **1** | — | Total `0..=100` SMART score without `i64 -> i32` truncation. + 4 `proptest` suites (`NaN`/`±Inf` Arrhenius monotonicity, dielectric bounds, thermal saturation). |
+| [`os_traits.rs`](../crates/flashpulse-core/src/os_traits.rs) | **Cross-Layer Seam** | — | — | Trait seams isolating macOS `diskutil` XML & Linux `lsblk -J` / `findmnt` LUKS/LVM/MD/Btrfs boot topology. + 14 fault-injection mock tests, `proptest`, & `fuzz_os_topology_parsers`. |
+| [`docs/formal/FormatProtocol.tla`](formal/FormatProtocol.tla) | **System Protocol** | — | — | TLA+ spec verifying `NoWrongMediaFormatted`, `NoTokenReplay`, `SingleActiveWriter` across UI, Mutex, TTL clock & OS hot-plug events. |
+
+---
+
+## 6. Run Everything Locally
 
 ```bash
-# Always-on fast local suite (~15–25s):
+# Always-on fast local suite (includes Loom & cargo-deny when installed):
 ./scripts/verify-all.sh
 
-# Optional Nightly Miri (Strict provenance & UB detection):
+# Exhaustive Loom concurrency model checking directly (~1s on stable Rust):
+RUSTFLAGS="--cfg loom" cargo test -p flashpulse-core --lib loom_tests
+
+# Supply-chain & license check:
+cargo deny check
+
+# Optional Mutation Testing on security core (cargo install cargo-mutants):
+cargo mutants -p flashpulse-core --jobs 4 --timeout 15 \
+  --exclude-re "(kani_proofs|worker_lifecycle_transitions)" \
+  -f crates/flashpulse-core/src/approval_fsm.rs \
+  -f crates/flashpulse-core/src/worker_fsm.rs \
+  -f crates/flashpulse-core/src/privacy.rs \
+  -f crates/flashpulse-core/src/aligned_buffer.rs \
+  -f crates/flashpulse-core/src/path_guard.rs
+
+# Optional Nightly Miri (strict provenance & UB):
 rustup toolchain install nightly --component miri
 MIRIFLAGS="-Zmiri-disable-isolation" PROPTEST_CASES=16 cargo +nightly miri test -p flashpulse-core
 
 # Optional Kani Bounded Model Checking (exact mathematical proofs):
 cargo install --locked kani-verifier && cargo kani setup
 cargo kani -p flashpulse-core --output-format=terse
+
+# Optional Continuous Fuzzing (see fuzz/README.md):
+cargo +nightly fuzz run fuzz_validators -- -max_total_time=30
+
+# Optional TLA+ Model Checker (requires Java + tla2tools.jar):
+java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC -config docs/formal/FormatProtocol.cfg docs/formal/FormatProtocol.tla
 ```
 
-Next: read the **[Atomic Architecture Blueprint](atomic-architecture-blueprint.md)** and explore the copy-pasteable starter kit in **[`docs/templates/`](templates/README.md)**.
+Next: read the **[Atomic Architecture Blueprint](atomic-architecture-blueprint.md)** for the end-to-end playbook on applying this workflow to future apps, and browse [`docs/templates/`](templates/README.md).

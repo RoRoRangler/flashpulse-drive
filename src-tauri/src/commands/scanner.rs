@@ -31,18 +31,9 @@ pub async fn get_volumes(app: AppHandle) -> Result<Vec<Volume>, String> {
 fn sandbox_volume(path: PathBuf) -> Result<Volume, String> {
     std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
     let path = path.canonicalize().map_err(|e| e.to_string())?;
-    let cpath =
-        std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
-    let mut stat = std::mem::MaybeUninit::uninit();
-    // statvfs initializes the output only on success.
-    if unsafe { libc::statvfs(cpath.as_ptr(), stat.as_mut_ptr()) } != 0 {
-        return Err(std::io::Error::last_os_error().to_string());
-    }
-    let stat = unsafe { stat.assume_init() };
-    #[allow(clippy::unnecessary_cast)]
-    let total_space = (stat.f_blocks as u64).saturating_mul(stat.f_frsize as u64);
-    #[allow(clippy::unnecessary_cast)]
-    let available_space = (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64);
+    let stat = rustix::fs::statvfs(&path).map_err(|e| std::io::Error::from(e).to_string())?;
+    let total_space = stat.f_blocks.saturating_mul(stat.f_frsize);
+    let available_space = stat.f_bavail.saturating_mul(stat.f_frsize);
     let mount_point = path.to_string_lossy().into_owned();
     crate::security::SANDBOX_VOLUME.get_or_init(|| path);
     Ok(Volume {

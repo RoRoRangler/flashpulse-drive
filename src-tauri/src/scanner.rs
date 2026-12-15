@@ -21,19 +21,18 @@ use crate::types::{
 /// cause rapid thermal throttling and 6000 RPM fan noise.
 /// Capping crawl concurrency to min(4, available_cores) yields peak NVMe/SATA I/O throughput
 /// while maintaining thermal headroom and silent operation.
-static SCAN_POOL: once_cell::sync::Lazy<Arc<rayon::ThreadPool>> =
-    once_cell::sync::Lazy::new(|| {
-        let cores = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4);
-        let threads = std::cmp::min(4, cores);
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .thread_name(|idx| format!("flashpulse-crawler-{}", idx))
-            .build()
-            .expect("Failed to initialize scanner thread pool");
-        Arc::new(pool)
-    });
+static SCAN_POOL: std::sync::LazyLock<Arc<rayon::ThreadPool>> = std::sync::LazyLock::new(|| {
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let threads = std::cmp::min(4, cores);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .thread_name(|idx| format!("flashpulse-crawler-{}", idx))
+        .build()
+        .expect("Failed to initialize scanner thread pool");
+    Arc::new(pool)
+});
 
 /// Global cancel flag — set to true to abort an in-progress scan
 static CANCEL_FLAG: std::sync::OnceLock<Arc<AtomicBool>> = std::sync::OnceLock::new();

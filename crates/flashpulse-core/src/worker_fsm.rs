@@ -1,7 +1,13 @@
 //! Formal single-writer worker lifecycle state machine and thermal safety evaluator.
 
+#[cfg(loom)]
+use loom::sync::atomic::{AtomicBool, Ordering};
+#[cfg(loom)]
+use loom::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
+#[cfg(not(loom))]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(loom))]
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Default)]
@@ -42,15 +48,23 @@ struct WorkerSlot {
 
 /// Thread-safe single-writer worker coordinator preventing stale background runs
 /// from cancelling or clearing the active state of a newer run.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct WorkerCoordinator {
     state: Mutex<WorkerSlot>,
+}
+
+impl Default for WorkerCoordinator {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl WorkerCoordinator {
     /// Create an idle `WorkerCoordinator`.
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            state: Mutex::new(WorkerSlot::default()),
+        }
     }
 
     /// Atomically cancel any previous run's token, allocate a strictly newer `run_id`,
@@ -136,7 +150,7 @@ pub fn evaluate_thermal_action(temp_c: f64) -> ThermalAction {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(loom)))]
 mod tests {
     use super::*;
     use proptest::prelude::*;
@@ -163,6 +177,7 @@ mod tests {
 
         let (r1, tok1) = coord.start_run().expect("available run ID");
         assert_eq!(r1, 1);
+        assert_eq!(coord.active_run_id(), 1);
         assert!(coord.is_active());
         assert!(coord.is_current(r1));
         assert!(!tok1.load(Ordering::SeqCst));
@@ -170,6 +185,7 @@ mod tests {
         // Starting r2 automatically cancels r1
         let (r2, tok2) = coord.start_run().expect("available run ID");
         assert_eq!(r2, 2);
+        assert_eq!(coord.active_run_id(), 2);
         assert!(tok1.load(Ordering::SeqCst));
         assert!(!tok2.load(Ordering::SeqCst));
         assert!(!coord.is_current(r1));
@@ -271,6 +287,68 @@ mod tests {
                 prop_assert_eq!(a_hi, ThermalAction::Normal);
             }
         }
+    }
+}
+
+#[cfg(all(test, loom))]
+mod loom_tests {
+    use super::*;
+
+    #[test]
+    fn loom_concurrent_start_and_stale_finish() {
+        loom::model(|| {
+            let coord = Arc::new(WorkerCoordinator::new());
+            let c1 = Arc::clone(&coord);
+
+            let t1 = loom::thread::spawn(move || {
+                let (r1, tok1) = c1.start_run().expect("run 1 available");
+                let _ = c1.is_current(r1);
+                (r1, tok1)
+            });
+
+            let (r2, tok2) = coord.start_run().expect("run 2 available");
+            let (r1, tok1) = t1.join().expect("thread 1 joined");
+
+            assert_ne!(r1, r2);
+            let (older_id, older_tok, newer_id, newer_tok) = if r1 < r2 {
+                (r1, tok1, r2, tok2)
+            } else {
+                (r2, tok2, r1, tok1)
+            };
+
+            assert!(older_tok.load(Ordering::SeqCst));
+            assert!(!newer_tok.load(Ordering::SeqCst));
+            assert!(!coord.is_current(older_id));
+            assert!(coord.is_current(newer_id));
+            assert!(!coord.finish_run(older_id));
+            assert!(coord.is_active());
+            assert!(coord.is_current(newer_id));
+            assert!(coord.finish_run(newer_id));
+            assert!(!coord.is_active());
+        });
+    }
+
+    #[test]
+    fn loom_concurrent_finish_and_request_stop() {
+        loom::model(|| {
+            let coord = Arc::new(WorkerCoordinator::new());
+            let (r1, tok1) = coord.start_run().expect("run 1 available");
+            let c1 = Arc::clone(&coord);
+
+            let t1 = loom::thread::spawn(move || {
+                c1.request_stop();
+            });
+
+            let finished = coord.finish_run(r1);
+            t1.join().expect("thread 1 joined");
+
+            assert!(finished);
+            assert!(!coord.is_active());
+            assert!(!coord.is_current(r1));
+            assert!(!coord.finish_run(r1));
+            // token may or may not be observed cancelled depending on ordering; active run is cleanly finished
+            let _ = tok1.load(Ordering::SeqCst);
+        });
     }
 }
 

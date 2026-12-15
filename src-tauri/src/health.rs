@@ -402,9 +402,9 @@ pub type VolumeProtocolInfo = (
     Option<u64>,
 );
 
-static PROTOCOL_CACHE: once_cell::sync::Lazy<
+static PROTOCOL_CACHE: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<String, VolumeProtocolInfo>>,
-> = once_cell::sync::Lazy::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
 /// Invalidate the volume protocol cache for a specific mount point or all mount points
 pub fn invalidate_protocol_cache(mount_point: Option<&str>) {
@@ -600,16 +600,9 @@ pub fn inspect_volume_protocol(mount_point: &str) -> VolumeProtocolInfo {
         }
     }
 
-    let alloc_block_size = std::ffi::CString::new(mount_point).ok().and_then(|c_path| {
-        let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-        if unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) } == 0 {
-            let stat = unsafe { stat.assume_init() };
-            #[allow(clippy::unnecessary_cast)]
-            Some(stat.f_bsize as u64)
-        } else {
-            None
-        }
-    });
+    let alloc_block_size = rustix::fs::statvfs(mount_point)
+        .ok()
+        .map(|stat| stat.f_bsize);
 
     let short = physical
         .as_deref()
@@ -1204,9 +1197,9 @@ pub fn get_health(device: &str) -> Result<DriveHealth> {
     }
 }
 
-static HEALTH_CACHE: once_cell::sync::Lazy<
+static HEALTH_CACHE: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<String, (Instant, DriveHealth)>>,
-> = once_cell::sync::Lazy::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
 /// Query drive health with a short TTL (1500ms) cache to avoid hammering diskutil/smartctl
 /// during continuous benchmark loops.

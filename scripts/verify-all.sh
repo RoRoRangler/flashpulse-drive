@@ -6,12 +6,15 @@
 #   1. cargo fmt --all -- --check
 #   2. cargo clippy --workspace --all-targets -- -D warnings
 #   3. cargo test --workspace
-#   4. Optional Miri check: cargo +nightly miri test -p flashpulse-core
-#   5. Optional Kani proofs: cargo kani -p flashpulse-core
-#   6. npm run check (svelte-check)
-#   7. npm test (vitest)
-#   8. npm run build (vite build)
-#   9. Static security & PII hygiene check (Python 3)
+#   4. RUSTFLAGS="--cfg loom" cargo test -p flashpulse-core --lib loom_tests
+#   5. Optional Miri check: cargo +nightly miri test -p flashpulse-core
+#   6. Optional Kani proofs: cargo kani -p flashpulse-core
+#   7. Optional supply-chain audit: cargo deny check
+#   8. npm run check (svelte-check)
+#   9. npm test (vitest)
+#  10. npm run build (vite build)
+#  11. Optional npm audit (--omit=dev --audit-level=high)
+#  12. Static security & PII hygiene check (Python 3)
 # ==============================================================================
 
 set -euo pipefail
@@ -24,7 +27,7 @@ NC='\033[0m'
 
 STEPS_PASSED=0
 STEPS_SKIPPED=0
-TOTAL_STEPS=9
+TOTAL_STEPS=12
 
 log_step() {
   echo -e "\n${BLUE}==> [Step $1/$TOTAL_STEPS] $2${NC}"
@@ -76,8 +79,16 @@ else
   fail "Rust workspace tests failed."
 fi
 
-# 4. Optional Nightly Miri Check
-log_step 4 "Checking optional nightly Miri UB analyzer (flashpulse-core)"
+# 4. Loom Exhaustive Concurrency Model Checking
+log_step 4 "Running Loom concurrency model checking (flashpulse-core loom_tests)"
+if RUSTFLAGS="--cfg loom" cargo test -p flashpulse-core --lib loom_tests; then
+  success "Loom concurrency model checking passed"
+else
+  fail "Loom concurrency model checking failed."
+fi
+
+# 5. Optional Nightly Miri Check
+log_step 5 "Checking optional nightly Miri UB analyzer (flashpulse-core)"
 if rustup toolchain list 2>/dev/null | grep -q nightly && cargo +nightly miri --version >/dev/null 2>&1; then
   echo "Nightly toolchain and Miri detected. Running Miri on flashpulse-core..."
   if PROPTEST_CASES="${PROPTEST_CASES:-16}" MIRIFLAGS="${MIRIFLAGS:--Zmiri-disable-isolation}" cargo +nightly miri test -p flashpulse-core; then
@@ -91,8 +102,8 @@ else
   echo "   rustup toolchain install nightly --component miri && cargo +nightly miri test -p flashpulse-core"
 fi
 
-# 5. Optional Kani Bounded Model Checking
-log_step 5 "Checking optional Kani bounded model-checking proofs (flashpulse-core)"
+# 6. Optional Kani Bounded Model Checking
+log_step 6 "Checking optional Kani bounded model-checking proofs (flashpulse-core)"
 if command -v cargo-kani >/dev/null 2>&1; then
   echo "cargo-kani detected. Running formal proofs on flashpulse-core..."
   if cargo kani -p flashpulse-core; then
@@ -106,32 +117,58 @@ else
   echo "   cargo install --locked kani-verifier && cargo kani setup && cargo kani -p flashpulse-core"
 fi
 
-# 6. Svelte Type Checking
-log_step 6 "Running Svelte type checking (npm run check)"
+# 7. Optional cargo-deny Supply-Chain Check
+log_step 7 "Checking optional Rust supply-chain advisories & licenses (cargo deny check)"
+if command -v cargo-deny >/dev/null 2>&1; then
+  if cargo deny check; then
+    success "cargo-deny supply-chain policy check passed"
+  else
+    fail "cargo-deny check failed. Review advisories/licenses in deny.toml."
+  fi
+else
+  skipped "cargo-deny not run (cargo-deny not installed)"
+  echo "   To install & run locally:"
+  echo "   cargo install --locked cargo-deny && cargo deny check"
+fi
+
+# 8. Svelte Type Checking
+log_step 8 "Running Svelte type checking (npm run check)"
 if npm run check; then
   success "Svelte type checking passed"
 else
   fail "Svelte type checking failed."
 fi
 
-# 7. Frontend Unit Tests
-log_step 7 "Running frontend unit tests (npm test)"
+# 9. Frontend Unit Tests
+log_step 9 "Running frontend unit tests (npm test)"
 if npm test; then
   success "Frontend unit tests passed"
 else
   fail "Frontend unit tests failed."
 fi
 
-# 8. Vite Production Build
-log_step 8 "Running Vite production build (npm run build)"
+# 10. Vite Production Build
+log_step 10 "Running Vite production build (npm run build)"
 if npm run build; then
   success "Vite production build completed"
 else
   fail "Vite production build failed."
 fi
 
-# 9. Static Security & PII Hygiene Check (Python 3)
-log_step 9 "Running static security & PII hygiene checks"
+# 11. Optional npm Production Audit
+log_step 11 "Checking npm production dependencies (npm audit --omit=dev --audit-level=high)"
+if AUDIT_OUT=$(npm audit --omit=dev --audit-level=high 2>&1); then
+  echo "$AUDIT_OUT"
+  success "npm production dependency audit passed"
+elif echo "$AUDIT_OUT" | grep -qiE "ENOTFOUND|EAI_AGAIN|ETIMEDOUT|network"; then
+  skipped "npm audit skipped (offline / npm registry unreachable)"
+else
+  echo "$AUDIT_OUT"
+  fail "npm audit reported high or critical production vulnerabilities."
+fi
+
+# 12. Static Security & PII Hygiene Check (Python 3)
+log_step 12 "Running static security & PII hygiene checks"
 if ! command -v python3 >/dev/null 2>&1; then
   fail "python3 is required for static security & PII hygiene checks."
 fi

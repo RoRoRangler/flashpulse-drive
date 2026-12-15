@@ -148,6 +148,11 @@ jobs:
       - name: Test Core
         run: cargo +stable test -p flashpulse-core
 
+      - name: Run Loom Concurrency Model Checking
+        env:
+          RUSTFLAGS: --cfg loom
+        run: cargo +stable test -p flashpulse-core --lib loom_tests
+
       - name: Run Miri Memory Safety Checks
         env:
           MIRIFLAGS: -Zmiri-disable-isolation

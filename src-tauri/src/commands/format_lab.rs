@@ -6,7 +6,6 @@ use crate::commands::util::disable_os_cache;
 use crate::types::{
     ClusterSweepConfig, ClusterSweepProgress, ClusterSweepResult, FormatResult, FormatStageEvent,
 };
-use once_cell::sync::Lazy;
 #[cfg(any(target_os = "macos", test))]
 use plist::Dictionary;
 use std::fs::OpenOptions;
@@ -17,14 +16,14 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager};
 
-static SWEEP_COORDINATOR: Lazy<flashpulse_core::worker_fsm::WorkerCoordinator> =
-    Lazy::new(flashpulse_core::worker_fsm::WorkerCoordinator::new);
-static LAST_SWEEP_PROGRESS: Lazy<Mutex<Option<ClusterSweepProgress>>> =
-    Lazy::new(|| Mutex::new(None));
+static SWEEP_COORDINATOR: LazyLock<flashpulse_core::worker_fsm::WorkerCoordinator> =
+    LazyLock::new(flashpulse_core::worker_fsm::WorkerCoordinator::new);
+static LAST_SWEEP_PROGRESS: LazyLock<Mutex<Option<ClusterSweepProgress>>> =
+    LazyLock::new(|| Mutex::new(None));
 
 /// Parse raw XML plist bytes into a typed plist Dictionary
 #[cfg(any(target_os = "macos", test))]
@@ -593,14 +592,9 @@ pub fn get_volume_allocation_block_size(device_node: &str) -> Option<u64> {
         }
         found
     };
-    let c_path = std::ffi::CString::new(mp).ok()?;
-    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    if unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) } == 0 {
-        let stat = unsafe { stat.assume_init() };
-        #[allow(clippy::unnecessary_cast)]
-        return Some(stat.f_bsize as u64);
-    }
-    None
+    rustix::fs::statvfs(mp.as_str())
+        .ok()
+        .map(|stat| stat.f_bsize)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

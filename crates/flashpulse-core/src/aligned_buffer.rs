@@ -182,6 +182,9 @@ mod tests {
         assert_eq!(buf.len(), 0);
         assert!(buf.is_empty());
         assert_eq!((buf.as_ptr() as usize) % ALIGNED_BUFFER_ALIGN, 0);
+        assert_eq!((buf.as_mut_ptr() as usize) % ALIGNED_BUFFER_ALIGN, 0);
+        assert_eq!(buf.as_ptr(), buf.as_mut_ptr() as *const u8);
+        assert!(!buf.as_ptr().is_null());
         assert!(buf.as_slice().is_empty());
         assert!(buf.as_mut_slice().is_empty());
     }
@@ -189,9 +192,14 @@ mod tests {
     #[test]
     fn test_aligned_buffer_cross_thread_send_drop() {
         let mut buf = AlignedBuffer::new(65536, 0x42);
-        assert_eq!((buf.as_ptr() as usize) % ALIGNED_BUFFER_ALIGN, 0);
+        let ro_ptr = buf.as_ptr();
+        let rw_ptr = buf.as_mut_ptr();
+        assert!(!ro_ptr.is_null());
+        assert_eq!(ro_ptr, rw_ptr as *const u8);
+        assert_eq!((ro_ptr as usize) % ALIGNED_BUFFER_ALIGN, 0);
         buf.as_mut_slice()[0] = 0x11;
         buf.as_mut_slice()[65535] = 0x99;
+        assert_eq!(unsafe { *ro_ptr }, 0x11);
 
         let handle = std::thread::spawn(move || {
             assert_eq!((buf.as_ptr() as usize) % ALIGNED_BUFFER_ALIGN, 0);

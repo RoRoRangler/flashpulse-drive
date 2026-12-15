@@ -1,14 +1,40 @@
 //! Pure, zero-OS-side-effect security validators and plist parsers.
 
-use once_cell::sync::Lazy;
-use regex::Regex;
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 
-static TM_SNAPSHOT_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"\A(?:com\.apple\.TimeMachine\.)?\d{4}-\d{2}-\d{2}-\d{6}(?:\.local)?\z")
-        .expect("valid Time Machine snapshot regex")
-});
+/// Zero-allocation byte-scanner for Time Machine local snapshot identifiers:
+/// `\A(?:com\.apple\.TimeMachine\.)?\d{4}-\d{2}-\d{2}-\d{6}(?:\.local)?\z`.
+pub fn check_tm_snapshot_bytes(bytes: &[u8]) -> bool {
+    let mut slice = bytes;
+    if let Some(rest) = slice.strip_prefix(b"com.apple.TimeMachine.") {
+        slice = rest;
+    }
+    if let Some(rest) = slice.strip_suffix(b".local") {
+        slice = rest;
+    }
+    if slice.len() != 17 {
+        return false;
+    }
+    // Format: YYYY-MM-DD-HHMMSS
+    slice[0].is_ascii_digit()
+        && slice[1].is_ascii_digit()
+        && slice[2].is_ascii_digit()
+        && slice[3].is_ascii_digit()
+        && slice[4] == b'-'
+        && slice[5].is_ascii_digit()
+        && slice[6].is_ascii_digit()
+        && slice[7] == b'-'
+        && slice[8].is_ascii_digit()
+        && slice[9].is_ascii_digit()
+        && slice[10] == b'-'
+        && slice[11].is_ascii_digit()
+        && slice[12].is_ascii_digit()
+        && slice[13].is_ascii_digit()
+        && slice[14].is_ascii_digit()
+        && slice[15].is_ascii_digit()
+        && slice[16].is_ascii_digit()
+}
 
 /// Zero-allocation byte-scanner for BSD whole disks & partitions: `\A/dev/disk[0-9]+(?:s[0-9]+)?\z`.
 pub fn check_bsd_device_bytes(bytes: &[u8]) -> bool {
@@ -319,7 +345,7 @@ pub fn sanitize_volume_label(label: &str) -> String {
 
 /// Validate a Time Machine local snapshot identifier against strict date/prefix grammar.
 pub fn validate_tm_snapshot_name(name: &str) -> Result<&str, String> {
-    if !TM_SNAPSHOT_RE.is_match(name) {
+    if !check_tm_snapshot_bytes(name.as_bytes()) {
         return Err(format!(
             "Security Violation: Invalid Time Machine snapshot identifier '{}'",
             name
@@ -697,6 +723,31 @@ mod kani_proofs {
             assert!(nvme_slice[9..].contains(&b'p'));
         }
     }
+
+    #[kani::proof]
+    #[kani::unwind(48)]
+    fn proof_validate_tm_snapshot_byte_scanner() {
+        let buf: [u8; 46] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= 46);
+        let slice = &buf[..len];
+
+        if check_tm_snapshot_bytes(slice) {
+            assert!(len == 17 || len == 23 || len == 39 || len == 45);
+            for i in 0..46 {
+                if i < len {
+                    let b = buf[i];
+                    assert!(!matches!(
+                        b,
+                        b'/' | b'\\' | b';' | b'\0' | b' ' | b'\n' | b'\r' | b'$' | b'`'
+                    ));
+                    if i + 1 < len {
+                        assert!(!(buf[i] == b'.' && buf[i + 1] == b'.'));
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -814,7 +865,12 @@ mod tests {
     #[test]
     fn test_tm_snapshot_and_api_key_and_endpoint() {
         assert!(validate_tm_snapshot_name("com.apple.TimeMachine.2024-11-15-143000").is_ok());
+        assert!(validate_tm_snapshot_name("com.apple.TimeMachine.2024-11-15-143000.local").is_ok());
+        assert!(validate_tm_snapshot_name("2024-11-15-143000").is_ok());
         assert!(validate_tm_snapshot_name("2024-11-15-143000.local").is_ok());
+        assert!(validate_tm_snapshot_name("com.apple.TimeMachine..local").is_err());
+        assert!(validate_tm_snapshot_name("2024-11-15-143000\n").is_err());
+        assert!(validate_tm_snapshot_name("2024-11-15-14300").is_err());
         assert!(validate_tm_snapshot_name("../etc/passwd").is_err());
 
         assert_eq!(validate_api_key("  sk_test_123  "), Ok("sk_test_123"));
@@ -940,6 +996,17 @@ mod tests {
         #[test]
         fn prop_validate_https_endpoint_arbitrary_never_panics(s in ".*") {
             let _ = validate_https_endpoint(&s);
+        }
+
+        #[test]
+        fn prop_validate_tm_snapshot_never_accepts_traversal_or_shell(s in ".*") {
+            if let Ok(valid) = validate_tm_snapshot_name(&s) {
+                prop_assert!(valid.len() == 17 || valid.len() == 23 || valid.len() == 39 || valid.len() == 45);
+                prop_assert!(!valid.contains(".."));
+                prop_assert!(!valid.contains('/'));
+                prop_assert!(!valid.contains('\n'));
+                prop_assert!(!valid.contains(';'));
+            }
         }
 
         #[test]
