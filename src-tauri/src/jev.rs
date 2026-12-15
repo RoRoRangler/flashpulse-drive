@@ -142,7 +142,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 fn record(mut entry: AdvisorTelemetryEntry, start: Instant) {
     let mut log = TELEMETRY_LOG.lock().unwrap_or_else(|e| e.into_inner());
     entry.id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    entry.timestamp = chrono::Utc::now().to_rfc3339();
+    entry.timestamp = crate::commands::util::utc_rfc3339();
     entry.latency_ms = start.elapsed().as_millis() as u64;
     log.truncate(49);
     log.push_front(entry);

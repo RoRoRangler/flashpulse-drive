@@ -184,7 +184,7 @@ Storage utilities operate one bug away from erasing a boot container or causing 
 
 ### 🎓 Learn From This Repo: Formal Methods & Reusable Future-App Playbook
 
-Beyond diagnosing storage hardware, **FlashPulse Drive doubles as a plain-language textbook and reusable blueprint** for building high-risk software you can prove safe—from shrinking your dependency footprint first (`3` runtime crates in [`crates/flashpulse-core`](crates/flashpulse-core/Cargo.toml), zero `regex`/`once_cell` workspace-wide, zero `unsafe libc::statvfs`) to locking down cross-layer concurrency and OS seams:
+Beyond diagnosing storage hardware, **FlashPulse Drive doubles as a plain-language textbook and reusable blueprint** for building high-risk software you can prove safe—from shrinking your dependency footprint first (`3` runtime crates in [`crates/flashpulse-core`](crates/flashpulse-core/Cargo.toml), zero `regex`/`once_cell`/`chrono`/`walkdir`/`scopeguard` workspace-wide, zero `unsafe libc::statvfs`) to locking down cross-layer concurrency and OS seams:
 
 - **[First-Principles Formal Methods Guide](docs/formal-methods-guide.md)** — Plain-English explanation of what formal methods actually do, the verification stack (`Types → Fault Tests → proptest/fuzz → Loom → Miri → Kani (incl. 2-safety) → TLA+ → cargo-mutants/cargo-deny/verify-all`), real code bugs caught, and exact mutation-testing lessons.
 - **[Atomic Architecture Blueprint & Future-App Playbook](docs/atomic-architecture-blueprint.md)** — Our repeatable 7-step recipe for future projects, covering **Rule 0 ("The Quieter You Are, the More You Hear")**, 5 reusable primitives (`consume_approval_generic`, zero-alloc byte scanners, `WorkerCoordinator`, 2-safety privacy filters, OS trait seams), and securing cross-layer interactions.
@@ -201,7 +201,7 @@ Run the entire local verification gate with one command:
 
 | Verification Layer | Command | Verified Scope | Where It Runs |
 | :--- | :--- | :--- | :--- |
-| **Rust Format & Strict Clippy** | `cargo fmt --all -- --check` & `cargo clippy --workspace --all-targets -- -D warnings` | Zero-warning lint policy across core, Tauri backend & tests on both macOS and Linux (safe `rustix::fs::statvfs`, zero `regex`/`once_cell`) | CI (`macos-15` + `ubuntu-latest`) + `verify-all.sh` |
+| **Rust Format & Strict Clippy** | `cargo fmt --all -- --check` & `cargo clippy --workspace --all-targets -- -D warnings` | Zero-warning lint policy across core, Tauri backend & tests on both macOS and Linux (safe `rustix::fs::statvfs`, zero `regex`/`once_cell`/`chrono`/`walkdir`/`scopeguard`) | CI (`macos-15` + `ubuntu-latest`) + `verify-all.sh` |
 | **Unit, Property & Fault-Injection Tests** | `cargo test --workspace` | **165+ passing tests** (**69** in `flashpulse-core` incl. `proptest` + macOS `MockDiskRunner` / Linux `MockLinuxDiskRunner` + **96** in `src-tauri`; 2 physical-disk tests ignored without lab hardware) | CI (`macos-15` + `ubuntu-latest`) + `verify-all.sh` |
 | **Loom Exhaustive Thread Checking** | `RUSTFLAGS="--cfg loom" cargo test -p flashpulse-core --lib loom_tests` | **3 exhaustive concurrency models** probing every lock/atomic schedule on `WorkerCoordinator` and single-use `ApprovalRecord` slots | CI (`ubuntu-latest`) + `verify-all.sh` |
 | **Miri Undefined Behavior Analyzer** | `cargo +nightly miri test -p flashpulse-core` | Strict provenance, `AlignedBuffer` cross-thread drop invariants, zero-UB byte carving & binary signature detection | CI (`ubuntu-latest`) + optional local |

@@ -685,7 +685,7 @@ pub fn save_scan_to_cache(
 
     let cached = CachedScan {
         mount_point: mount_point.to_string(),
-        scan_timestamp: chrono::Utc::now().timestamp(),
+        scan_timestamp: crate::commands::util::unix_timestamp_secs(),
         total_bytes: root_node.size,
         file_count: root_node.child_count,
         root_node: root_node.clone(),
@@ -1263,7 +1263,7 @@ where
         file_type: FileCategory::Other,
         children: Some(pruned_children),
         child_count: total_files,
-        last_modified: Some(chrono::Utc::now().timestamp()),
+        last_modified: Some(crate::commands::util::unix_timestamp_secs()),
         last_accessed: None,
         is_symlink: false,
     };

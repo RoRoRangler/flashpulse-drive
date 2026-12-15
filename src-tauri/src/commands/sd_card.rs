@@ -6,7 +6,6 @@ use crate::types::{
     ArrheniusRetentionResult, BusSpeedSpec, CsdRegisterInfo, ModuloProbeBoundary,
     ModuloProbeResult, SdA2CompatReport, SdAlignmentReport,
 };
-use chrono::Datelike;
 use serde::{Deserialize, Serialize};
 #[cfg(target_os = "macos")]
 use serde_json::Value;
@@ -237,8 +236,8 @@ pub fn calculate_date_and_retention(
             let formatted = format!("{} {}", month_name, year);
 
             // Calculate age relative to current UTC date
-            let now = chrono::Utc::now();
-            let current_decimal = now.year() as f64 + (now.month() as f64 / 12.0);
+            let now = time::OffsetDateTime::now_utc();
+            let current_decimal = now.year() as f64 + (f64::from(u8::from(now.month())) / 12.0);
             let card_decimal = year as f64 + (month as f64 / 12.0);
             let age_years = (current_decimal - card_decimal).max(0.0) as f32;
             let expected_retention = (5.0 - (age_years * 0.35)).max(0.5);
@@ -339,7 +338,7 @@ fn evaluate_bunnie_tells(
     // Tell 3: Manufacturing Date Plausibility
     let mut date_passed = false;
     let mut tell_date_status = "CAUTION: Unspecified manufacturing date".to_string();
-    let max_valid_year = chrono::Utc::now().year().max(2026);
+    let max_valid_year = time::OffsetDateTime::now_utc().year().max(2026);
     if let Some(year_str) = date_str.split('-').next() {
         if let Ok(year) = year_str.parse::<i32>() {
             if (2006..=max_valid_year).contains(&year) {

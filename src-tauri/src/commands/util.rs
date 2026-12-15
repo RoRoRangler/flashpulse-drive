@@ -101,6 +101,55 @@ fn decimal_megabytes() {
     assert_eq!(2_500_000.0 / BYTES_PER_MB, 2.5);
 }
 
+/// Minimal safe RAII scope guard replacing the external `scopeguard` crate.
+pub(crate) struct ScopeGuard<T, F: FnOnce(T)> {
+    value: Option<T>,
+    on_drop: Option<F>,
+}
+
+impl<T, F: FnOnce(T)> std::ops::Deref for ScopeGuard<T, F> {
+    type Target = T;
+    fn deref(&self) -> &Self::Target {
+        self.value.as_ref().expect("ScopeGuard active before Drop")
+    }
+}
+
+impl<T, F: FnOnce(T)> std::ops::DerefMut for ScopeGuard<T, F> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.value.as_mut().expect("ScopeGuard active before Drop")
+    }
+}
+
+impl<T, F: FnOnce(T)> Drop for ScopeGuard<T, F> {
+    fn drop(&mut self) {
+        if let (Some(val), Some(f)) = (self.value.take(), self.on_drop.take()) {
+            f(val);
+        }
+    }
+}
+
+pub(crate) fn scope_guard<T, F: FnOnce(T)>(value: T, on_drop: F) -> ScopeGuard<T, F> {
+    ScopeGuard {
+        value: Some(value),
+        on_drop: Some(on_drop),
+    }
+}
+
+/// Current Unix timestamp in seconds using Rust's standard library.
+pub(crate) fn unix_timestamp_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+/// Current UTC timestamp formatted as RFC 3339 via `time`.
+pub(crate) fn utc_rfc3339() -> String {
+    time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_string())
+}
+
 /// RAII Drop guard to ensure temporary benchmark files are deleted on return, error, or panic
 struct FileCleanupGuard(std::path::PathBuf);
 impl Drop for FileCleanupGuard {

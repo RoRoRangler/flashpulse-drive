@@ -30,7 +30,7 @@ fn create_probe(path: &Path) -> Result<impl std::ops::DerefMut<Target = File> + 
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)
         .map_err(|e| e.to_string())?;
-    Ok(scopeguard::guard(file, move |file| {
+    Ok(crate::commands::util::scope_guard(file, move |file| {
         if let (Ok(owned), Ok(current)) = (file.metadata(), std::fs::symlink_metadata(path)) {
             if (owned.dev(), owned.ino()) == (current.dev(), current.ino()) {
                 let _ = std::fs::remove_file(path);

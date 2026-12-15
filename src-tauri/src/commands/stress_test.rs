@@ -135,7 +135,7 @@ pub async fn start_continuous_stress_test(
     let mount_str = mount_point.clone();
 
     tokio::task::spawn_blocking(move || {
-        let _finish_guard = scopeguard::guard((), move |_| {
+        let _finish_guard = crate::commands::util::scope_guard((), move |_| {
             STRESS_COORDINATOR.finish_run(run_id);
         });
         run_stress_test_worker(app_handle, mount_str, config, run_id, cancel_token);
@@ -335,7 +335,7 @@ fn run_stress_test_worker(
                     break 'outer;
                 }
             };
-            let _stage_guard = scopeguard::guard(test_path.clone(), |p| {
+            let _stage_guard = crate::commands::util::scope_guard(test_path.clone(), |p| {
                 let _ = std::fs::remove_file(p);
             });
             disable_os_cache(&file);

@@ -243,7 +243,7 @@ fn get_health_smartctl(device: &str) -> Result<DriveHealth> {
         trim_enabled: None, // filled in separately
         attributes,
         warnings,
-        timestamp: chrono::Utc::now().timestamp(),
+        timestamp: crate::commands::util::unix_timestamp_secs(),
         thermal_estimate: None,
         sd_metadata: None,
     })
@@ -710,18 +710,17 @@ pub fn decode_sd_controller_intel(mid_hex: &str) -> (&'static str, &'static str,
 pub fn calculate_factory_age_and_dielectric(
     mfg_date_str: Option<&str>,
 ) -> (Option<f32>, Option<f32>, Option<u8>) {
-    use chrono::Datelike;
     if let Some(date_str) = mfg_date_str {
         let parts: Vec<&str> = date_str.split('-').collect();
         if parts.len() == 2 {
             if let (Ok(year), Ok(month)) = (parts[0].parse::<i32>(), parts[1].parse::<i32>()) {
-                let now = chrono::Utc::now();
+                let now = time::OffsetDateTime::now_utc();
                 if let Some((age_years, expected_retention_years, fatigue)) =
                     flashpulse_core::telemetry_math::calculate_factory_age_and_dielectric_at(
                         year,
                         month,
                         now.year(),
-                        now.month() as i32,
+                        i32::from(u8::from(now.month())),
                     )
                 {
                     return (
@@ -1343,7 +1342,7 @@ fn get_health_system_profiler(device: &str) -> Result<DriveHealth> {
                             "Optional: Run 'brew install smartmontools' for deep telemetry (raw byte wear, thermal sensors)".into()
                         ]
                     },
-                    timestamp: chrono::Utc::now().timestamp(),
+                    timestamp: crate::commands::util::unix_timestamp_secs(),
                     thermal_estimate: None,
                     sd_metadata: None,
                 });
@@ -1429,7 +1428,7 @@ fn get_health_system_profiler(device: &str) -> Result<DriveHealth> {
                                 },
                                 "Optional: Run 'brew install smartmontools' for deep telemetry (reallocated sectors, drive temperature)".into()
                             ],
-                            timestamp: chrono::Utc::now().timestamp(),
+                            timestamp: crate::commands::util::unix_timestamp_secs(),
                             thermal_estimate: None,
                             sd_metadata: None,
                         });
@@ -1501,7 +1500,7 @@ fn get_health_system_profiler(device: &str) -> Result<DriveHealth> {
                 trim_enabled: None,
                 attributes: vec![],
                 warnings: vec!["Storage health verified by macOS Darwin disk subsystem".into()],
-                timestamp: chrono::Utc::now().timestamp(),
+                timestamp: crate::commands::util::unix_timestamp_secs(),
                 thermal_estimate: None,
                 sd_metadata: None,
             });
@@ -1610,7 +1609,7 @@ fn get_health_linux_sysfs(device: &str) -> Result<DriveHealth> {
         warnings: vec![
             "Linux sysfs storage telemetry active. Install `smartmontools` for full NVMe/ATA SMART register polling.".into(),
         ],
-        timestamp: chrono::Utc::now().timestamp(),
+        timestamp: crate::commands::util::unix_timestamp_secs(),
         thermal_estimate: None,
         sd_metadata: None,
     })

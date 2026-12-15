@@ -493,7 +493,7 @@ pub fn run_security_audit() -> SecurityAuditReport {
         checks_passed: passed_count,
         checks_total: total_count,
         checks,
-        timestamp_utc: chrono::Utc::now().to_rfc3339(),
+        timestamp_utc: crate::commands::util::utc_rfc3339(),
     }
 }
 
@@ -604,7 +604,11 @@ mod tests {
         let audit = run_security_audit();
         assert!(audit.checks_total >= 8);
         assert!(audit.checks_passed <= audit.checks_total);
-        assert!(chrono::DateTime::parse_from_rfc3339(&audit.timestamp_utc).is_ok());
+        assert!(time::OffsetDateTime::parse(
+            &audit.timestamp_utc,
+            &time::format_description::well_known::Rfc3339
+        )
+        .is_ok());
         assert_ne!(audit.timestamp_utc, "2026-09-16T13:25:00Z");
         // Verify dynamic self-tests passed
         assert!(audit.checks.iter().take(4).all(|c| c.passed));

@@ -433,10 +433,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
  "serde",
- "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -998,7 +996,7 @@ checksum = "d45db016d36b838f563236e9193d0ee6ce38f3f68b6c94e914b4929c96bbb890"
 
 [[package]]
 name = "flashpulse-core"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "loom",
  "plist",
@@ -1009,10 +1007,9 @@ dependencies = [
 
 [[package]]
 name = "flashpulse-drive"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "anyhow",
- "chrono",
  "env_logger",
  "flashpulse-core",
  "hex",
@@ -1025,7 +1022,6 @@ dependencies = [
  "rayon",
  "rusqlite",
  "rustix",
- "scopeguard",
  "serde",
  "serde_json",
  "sha2",
@@ -1034,8 +1030,8 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-shell",
  "tempfile",
+ "time",
  "tokio",
- "walkdir",
  "xxhash-rust",
 ]
 

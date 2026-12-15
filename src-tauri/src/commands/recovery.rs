@@ -1,9 +1,9 @@
+use jwalk::WalkDir;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
-use walkdir::WalkDir;
 
 use crate::types::{
     RecoverItemRequest, RecoverableFile, RecoveryExecutionResult, RecoveryScanResult,
@@ -313,6 +313,8 @@ pub async fn scan_recoverable_files(mount_point: String) -> Result<RecoveryScanR
 
                 for entry in WalkDir::new(&zone_path)
                     .follow_links(false)
+                    .skip_hidden(false)
+                    .sort(false)
                     .into_iter()
                     .filter_map(|e| e.ok())
                 {
@@ -320,7 +322,8 @@ pub async fn scan_recoverable_files(mount_point: String) -> Result<RecoveryScanR
                         continue;
                     }
 
-                    let file_path = entry.path();
+                    let file_path_buf = entry.path();
+                    let file_path = file_path_buf.as_path();
                     let file_name = entry.file_name().to_string_lossy().to_string();
 
                     // Skip internal system log files or lock files

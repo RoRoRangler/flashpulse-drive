@@ -1406,7 +1406,7 @@ pub async fn start_cluster_size_sweep(
 
     let app_handle = app.clone();
     tokio::task::spawn_blocking(move || {
-        let _finish_guard = scopeguard::guard((), move |_| {
+        let _finish_guard = crate::commands::util::scope_guard((), move |_| {
             SWEEP_COORDINATOR.finish_run(run_id);
         });
         run_sweep_worker(app_handle, config, approved, run_id, cancel_token);

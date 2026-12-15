@@ -8,8 +8,6 @@ no-default-features = false
 [advisories]
 version = 2
 ignore = [
-    # Unmaintained notice only (no CVE); chrono->jiff/time migration tracked separately.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained notice; no security vulnerability" },
     # Transitive via Tauri v2 Linux GTK3 bindings (muda -> gtk -> gtk3-macros); no upstream upgrade available.
     { id = "RUSTSEC-2024-0370", reason = "proc-macro-error unmaintained via Tauri v2 gtk3-macros" },
 ]

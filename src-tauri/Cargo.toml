@@ -1,6 +1,6 @@
 [package]
 name = "flashpulse-drive"
-version = "2026.12.1"
+version = "2026.12.2"
 license = "MIT OR Apache-2.0"
 edition = "2021"
 description = "FlashPulse Drive: Precision Storage & Silicon Companion"
@@ -33,7 +33,6 @@ plist = "1"
 jwalk = "0.8"
 rayon = "1"
 rustix = { version = "1", features = ["fs"] }
-walkdir = "2"
 
 # System information
 sysinfo = "0.30"
@@ -51,11 +50,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "time", "macros"] }
 
 # Utilities
 anyhow = "1"
-chrono = { version = "0.4", features = ["serde"] }
+time = { version = "0.3", features = ["formatting", "parsing"] }
 log = "0.4"
 env_logger = "0.11"
 libc = "0.2"
-scopeguard = "1.2"
 tempfile = "3"
 rand = "0.9"
 

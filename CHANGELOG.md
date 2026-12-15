@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## [v2026.12.2] - 2026-12-15
+
+### Added
+- **Native Linux Open-Source Support (`#[cfg(target_os = "linux")]`):**
+  - Added Linux block-device and partition byte scanners (`check_linux_block_device_bytes`, `check_linux_partition_bytes`), `LinuxDiskCommandRunner` (`lsblk -J` + `findmnt`), recursive LUKS/LVM/MD RAID/Btrfs boot-root isolation, `O_DIRECT | O_NOFOLLOW` stress testing, `/sys/block/mmcblk*` SDHCI CID/CSD forensics, `libsecret` (`secret-tool` stdin) keyring storage, `mkfs.exfat` + `/usr/bin/pkexec` format elevation, and `Rust Linux Workspace (Ubuntu)` CI coverage.
+- **Wave A Formal Methods, Concurrency & Supply-Chain Tightening:**
+  - Expanded Kani bounded model checking to **24 verified harnesses (`0` failures)** — adding `proof_validate_tm_snapshot_byte_scanner` and **3 2-safety information-flow / non-interference proofs** (`privacy.rs`).
+  - Added **Loom** exhaustive concurrency model checking (`worker_fsm.rs`, `approval_fsm.rs`, `3/3` interleaving models verified in `scripts/verify-all.sh` and CI).
+  - Added asynchronous cross-layer **TLA+ protocol specification** (`docs/formal/FormatProtocol.tla`, `FormatProtocol.cfg`, `docs/formal/README.md`).
+  - Added **4 continuous `cargo-fuzz` libFuzzer targets** (`fuzz/`), supply-chain policy (`deny.toml` via `cargo deny check`), `npm audit --omit=dev` gating, and local `cargo-mutants` hardening (cutting surviving security-core mutants from `65 → 11` across `270` mutants, with `0` missed in `approval_fsm`, `worker_fsm`, and `privacy`).
+  - Expanded plain-language educational guides and future-app playbook across [`docs/formal-methods-guide.md`](docs/formal-methods-guide.md), [`docs/atomic-architecture-blueprint.md`](docs/atomic-architecture-blueprint.md), and [`docs/templates/`](docs/templates/README.md).
+
+### Changed & Hardened
+- **Trusted Computing Base (TCB) & Surface-Area Reduction:**
+  - Removed `regex` and `once_cell` workspace-wide (`flashpulse-core` now has only **3 runtime dependencies**: `plist`, `serde`, `serde_json`; `src-tauri` uses `std::sync::{LazyLock, OnceLock}`).
+  - Eliminated all `4` raw `unsafe { libc::statvfs }` blocks in `src-tauri/` in favor of safe `rustix::fs::statvfs`.
+  - Removed `chrono` (replacing `RUSTSEC-2026-0543` with `time` + `SystemTime`), `walkdir` (consolidated onto `jwalk`), and `scopeguard` (replaced with tiny zero-`unsafe` RAII helper in `util.rs`).
+  - Upgraded `rusqlite` to `0.44` (patching SQLite `CVE-2026-119375` / `RUSTSEC-2026-0459`) alongside `rustix 1.1.6`, `serde_json 1.0.157`, `tokio 1.54.2`, and `url 2.5.9`, leaving **zero** ignored direct advisories in `deny.toml`.
+
+---
+
 ## [v2026.12.1] - 2026-12-10
 
 ### Added

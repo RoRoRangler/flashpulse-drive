@@ -241,7 +241,7 @@ pub fn insert_benchmark_result(
 ) -> Result<()> {
     let conn = lock_conn();
     let chunks_json = serde_json::to_string(&bench.chunks).unwrap_or_default();
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::commands::util::unix_timestamp_secs();
 
     conn.execute(
         r#"INSERT INTO benchmark_history
@@ -311,7 +311,7 @@ pub fn insert_cluster_sweep_history(
 ) -> Result<i64> {
     let conn = lock_conn();
     let results_json = serde_json::to_string(results).unwrap_or_else(|_| "[]".to_string());
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::commands::util::unix_timestamp_secs();
 
     let stored_notes = match (notes, final_verification) {
         (None, None) => None,
@@ -462,7 +462,7 @@ pub fn get_session_delta_report(
     available_bytes: u64,
 ) -> Result<crate::types::SessionDeltaReport> {
     let conn = lock_conn();
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::commands::util::unix_timestamp_secs();
 
     // Query most recent prior session snapshot for this mount point
     let prior_session: Option<(i64, u64)> = conn
