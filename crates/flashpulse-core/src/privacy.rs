@@ -154,7 +154,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(4)]
+    #[kani::unwind(20)]
     fn proof_2safety_volume_redaction_non_interference() {
         let l1: [u8; 16] = kani::any();
         let l2: [u8; 16] = kani::any();
@@ -187,7 +187,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(4)]
+    #[kani::unwind(14)]
     fn proof_2safety_long_secret_interior_non_interference() {
         let s1: [u8; 16] = kani::any();
         let s2: [u8; 16] = kani::any();
