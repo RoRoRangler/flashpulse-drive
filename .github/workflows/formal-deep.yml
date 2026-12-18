@@ -1,0 +1,58 @@
+name: Deep Formal Verification (Fuzz & Mutants)
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly Sunday 06:00 UTC (free unlimited minutes on public OSS repos)
+    - cron: '0 6 * * 0'
+
+jobs:
+  fuzz-smoke:
+    name: Fuzz Smoke Suite (cargo-fuzz, 4 targets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Setup Rust Nightly
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Install cargo-fuzz
+        uses: taiki-e/install-action@cargo-fuzz
+
+      - name: Run All 4 Fuzz Targets (30s each)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in \
+            fuzz_carving_jpeg_exif \
+            fuzz_os_topology_parsers \
+            fuzz_path_guard \
+            fuzz_validators; do
+            echo "==> Fuzzing ${target} for 30s..."
+            cargo +nightly fuzz run "${target}" -- -max_total_time=30
+          done
+
+  mutation-audit:
+    name: Mutation Testing Audit (cargo-mutants)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Setup Rust Stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@cargo-mutants
+
+      - name: Run cargo-mutants on Core Security Modules
+        run: |
+          cargo mutants -p flashpulse-core \
+            --file crates/flashpulse-core/src/approval_fsm.rs \
+            --file crates/flashpulse-core/src/worker_fsm.rs \
+            --file crates/flashpulse-core/src/path_guard.rs \
+            --file crates/flashpulse-core/src/privacy.rs \
+            --file crates/flashpulse-core/src/validation.rs

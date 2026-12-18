@@ -186,6 +186,7 @@ Storage utilities operate one bug away from erasing a boot container or causing 
 
 Beyond diagnosing storage hardware, **FlashPulse Drive doubles as a plain-language textbook and reusable blueprint** for building high-risk software you can prove safe—from shrinking your dependency footprint first (`3` runtime crates in [`crates/flashpulse-core`](crates/flashpulse-core/Cargo.toml), zero `regex`/`once_cell`/`chrono`/`walkdir`/`scopeguard` workspace-wide, zero `unsafe libc::statvfs`) to locking down cross-layer concurrency and OS seams:
 
+- **[Secure App Playbook](docs/secure-app-playbook.md)** — Plain-language, reusable guide for applying this three-layer architecture and verification ladder across both **desktop/CLI** and **web/edge/WASM** apps.
 - **[First-Principles Formal Methods Guide](docs/formal-methods-guide.md)** — Plain-English explanation of what formal methods actually do, the verification stack (`Types → Fault Tests → proptest/fuzz → Loom → Miri → Kani (incl. 2-safety) → TLA+ → cargo-mutants/cargo-deny/verify-all`), real code bugs caught, and exact mutation-testing lessons.
 - **[Atomic Architecture Blueprint & Future-App Playbook](docs/atomic-architecture-blueprint.md)** — Our repeatable 7-step recipe for future projects, covering **Rule 0 ("The Quieter You Are, the More You Hear")**, 5 reusable primitives (`consume_approval_generic`, zero-alloc byte scanners, `WorkerCoordinator`, 2-safety privacy filters, OS trait seams), and securing cross-layer interactions.
 - **[TLA+ Async Protocol Model (`docs/formal/`)](docs/formal/FormatProtocol.tla)** & **[`cargo-fuzz` Parser Harnesses (`fuzz/`)](fuzz/README.md)** — System-level choreography model for hot-plug media swaps & timeouts, plus libFuzzer harnesses.
@@ -202,12 +203,12 @@ Run the entire local verification gate with one command:
 | Verification Layer | Command | Verified Scope | Where It Runs |
 | :--- | :--- | :--- | :--- |
 | **Rust Format & Strict Clippy** | `cargo fmt --all -- --check` & `cargo clippy --workspace --all-targets -- -D warnings` | Zero-warning lint policy across core, Tauri backend & tests on both macOS and Linux (safe `rustix::fs::statvfs`, zero `regex`/`once_cell`/`chrono`/`walkdir`/`scopeguard`) | CI (`macos-15` + `ubuntu-latest`) + `verify-all.sh` |
-| **Unit, Property & Fault-Injection Tests** | `cargo test --workspace` | **165+ passing tests** (**69** in `flashpulse-core` incl. `proptest` + macOS `MockDiskRunner` / Linux `MockLinuxDiskRunner` + **96** in `src-tauri`; 2 physical-disk tests ignored without lab hardware) | CI (`macos-15` + `ubuntu-latest`) + `verify-all.sh` |
+| **Unit, Property & Fault-Injection Tests** | `cargo test --workspace` | **169 passing tests** (**73** in `flashpulse-core` incl. `proptest`, `sd_intel`, macOS `MockDiskRunner`, & Linux `MockLinuxDiskRunner` + **96** in `src-tauri`; 2 physical-disk tests ignored without lab hardware) | CI (`macos-15` + `ubuntu-latest`) + `verify-all.sh` |
 | **Loom Exhaustive Thread Checking** | `RUSTFLAGS="--cfg loom" cargo test -p flashpulse-core --lib loom_tests` | **3 exhaustive concurrency models** probing every lock/atomic schedule on `WorkerCoordinator` and single-use `ApprovalRecord` slots | CI (`ubuntu-latest`) + `verify-all.sh` |
 | **Miri Undefined Behavior Analyzer** | `cargo +nightly miri test -p flashpulse-core` | Strict provenance, `AlignedBuffer` cross-thread drop invariants, zero-UB byte carving & binary signature detection | CI (`ubuntu-latest`) + optional local |
-| **Kani Bounded Model Checking** | `cargo kani -p flashpulse-core` | **24 `#[kani::proof]` harnesses** across `aligned_buffer` (2), `carving` (3), `validation` (6, incl. Time Machine byte scanner), `worker_fsm` (1), `path_guard` (4), `approval_fsm` (3), `telemetry_math` (1), and `privacy` (4, incl. **3 2-safety non-interference proofs**) | CI (`ubuntu-latest`, Kani `0.68.0`) + optional local |
-| **Async Protocol & Parser Fuzzing** | [`docs/formal/FormatProtocol.tla`](docs/formal/FormatProtocol.tla) & [`fuzz/`](fuzz/README.md) | TLA+ hot-plug/timeout choreography model (`FormatProtocol.cfg`) + **4** libFuzzer targets (`fuzz_validators`, `fuzz_path_guard`, `fuzz_os_topology_parsers`, `fuzz_carving_jpeg_exif`) | Local (TLC / `cargo +nightly fuzz`) |
-| **Mutation Testing & Supply Chain** | `cargo mutants` & `cargo deny check` / `npm audit --omit=dev` | **270** security-core mutants reduced from **65 → 11** misses (**0** missed in `approval_fsm`, `worker_fsm`, `privacy`); `deny.toml` (`rusqlite 0.44`) & `npm` show **0** known CVEs | Local (`verify-all.sh` runs `cargo-deny` + `npm audit`) |
+| **Kani Bounded Model Checking** | `cargo kani -p flashpulse-core` | **26 `#[kani::proof]` harnesses** across `aligned_buffer` (2), `carving` (3), `validation` (6, incl. Time Machine byte scanner), `worker_fsm` (1), `path_guard` (4), `approval_fsm` (3), `telemetry_math` (1), `privacy` (4, incl. **3 2-safety non-interference proofs**), and `sd_intel` (2) | CI (`ubuntu-latest`, Kani `0.68.0`) + optional local |
+| **Async Protocol & Parser Fuzzing** | [`docs/formal/FormatProtocol.tla`](docs/formal/FormatProtocol.tla) & [`fuzz/`](fuzz/README.md) | TLA+ hot-plug/timeout choreography model (`FormatProtocol.cfg`, `TLC` in CI) + **4** libFuzzer targets (`fuzz_validators`, `fuzz_path_guard`, `fuzz_os_topology_parsers`, `fuzz_carving_jpeg_exif`) | CI (`tla-model-check` + weekly/dispatch [`formal-deep.yml`](.github/workflows/formal-deep.yml)) |
+| **Mutation Testing & Supply Chain** | `cargo mutants` & `cargo deny check` / `npm audit --omit=dev` | **270** security-core mutants reduced from **65 → 11** misses (**0** missed in `approval_fsm`, `worker_fsm`, `privacy`); `deny.toml` (`rusqlite 0.44`) & `npm` show **0** known CVEs | CI (`cargo-deny` + weekly/dispatch [`formal-deep.yml`](.github/workflows/formal-deep.yml)) + `verify-all.sh` |
 | **Frontend Diagnostics, Tests & Build** | `npm run check && npm test && npm run build` | `svelte-check` (**0** errors/warnings), Vitest (**10** safety/byte-format specs), Vite production bundle | CI (`ubuntu-latest`) + `verify-all.sh` |
 | **Static Security & PII Hygiene Gate** | Python gate in `verify-all.sh` | Asserts **0** `chmod 666`, **0** `{@html` XSS sinks in `src/`, **0** `Command::new("git")`, **0** home-path leaks, **0** `BrowserMock` in `dist/` | `verify-all.sh` |
 
@@ -267,6 +268,8 @@ npm run tauri dev
 
 # 5. Build Universal macOS .app & drag-and-drop .dmg (arm64 + x86_64)
 ./scripts/build-dmg.sh --universal
+# On Linux (generates .deb & .AppImage with SHA-256 checksums):
+./scripts/build-linux.sh
 ```
 
 - Pass `--skip-verify` to `./scripts/build-dmg.sh` for fast local packaging iterations after checks pass.
@@ -296,4 +299,4 @@ The native Linux backend (`src-tauri/`) compiles and runs CI workspace Clippy + 
 
 Licensed under either the **[Apache License 2.0](LICENSE-APACHE)** or the **[MIT License](LICENSE-MIT)** at your option. The “FlashPulse Drive” name and brand assets are not licensed for forks to imply endorsement.
 
-**[Open-Source Trust Center](https://rororangler.github.io/flashpulse-drive/trust/)** · **[Trust Policy](TRUST.md)** · **[Security Policy](SECURITY.md)** · **[Privacy Policy](PRIVACY.md)** · **[Support](SUPPORT.md)** · **[Architecture](ARCHITECTURE.md)** · **[Formal Methods Guide](docs/formal-methods-guide.md)** · **[Starter Kit](docs/templates/README.md)** · **[Changelog](CHANGELOG.md)** · **[Contributing](CONTRIBUTING.md)**
+**[Open-Source Trust Center](https://rororangler.github.io/flashpulse-drive/trust/)** · **[Trust Policy](TRUST.md)** · **[Security Policy](SECURITY.md)** · **[Privacy Policy](PRIVACY.md)** · **[Support](SUPPORT.md)** · **[Architecture](ARCHITECTURE.md)** · **[Secure App Playbook](docs/secure-app-playbook.md)** · **[Formal Methods Guide](docs/formal-methods-guide.md)** · **[Starter Kit](docs/templates/README.md)** · **[Changelog](CHANGELOG.md)** · **[Contributing](CONTRIBUTING.md)**

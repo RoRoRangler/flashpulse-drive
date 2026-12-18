@@ -28,7 +28,7 @@ Reach for formal checks whenever a mistake is:
 Instead of spot-checking examples, formal verification encodes a **universal property (invariant)** over all possible states within a bounded model and asks an automated checker (`Kani`/CBMC, `Loom`, `Miri`, or `TLC`) to either **prove no counterexample exists** or hand you the exact trace that breaks your assumption.
 
 Crucially, checking isolated helper functions isn't enough—bugs love the **boundaries and seams** between components:
-- **`Kani`** checks data invariants inside pure functions and generic FSMs (**24 proofs**).
+- **`Kani`** checks data invariants inside pure functions and generic FSMs (**26 proofs**).
 - **`Loom`** checks every possible thread interleaving across `Mutex` + `AtomicBool` locks (**3 concurrency models**).
 - **`TLA+`** checks the asynchronous protocol across **UI → Backend Approval Lock → Worker Pipeline → OS Hot-Plug Adversary** ([`docs/formal/FormatProtocol.tla`](formal/FormatProtocol.tla)).
 - **`cargo-mutants` & `cargo-fuzz`** check whether your *tests and parsers* actually catch injected bugs and malformed binary blobs.
@@ -46,7 +46,7 @@ flowchart TB
     R3["Rung 3: Property & Fuzz Testing (proptest + 4 cargo-fuzz targets)"]
     R4["Rung 4: Exhaustive Thread-Race Checking (Loom — 3 concurrent FSM models)"]
     R5["Rung 5: Undefined Behavior VM (Miri — Stacked/Tree Borrows & cross-thread Drop)"]
-    R6["Rung 6: Bounded Model Checking (Kani / CBMC — 24 exhaustive symbolic proofs)"]
+    R6["Rung 6: Bounded Model Checking (Kani / CBMC — 26 exhaustive symbolic proofs)"]
     R7["Rung 7: Async Cross-Layer Choreography (TLA+ FormatProtocol.tla)"]
     R8["Rung 8: Test-Strength, Supply-Chain & Repo Gates (cargo-mutants, cargo-deny, npm audit, verify-all.sh)"]
 
@@ -111,9 +111,9 @@ Running `cargo-mutants` (`270` mutants across the 5 security/FSM/memory core mod
 
 ---
 
-## 5. Complete Verification Inventory (`24` Kani Proofs + `Loom` + `Miri` + `TLA+` + `proptest` + `fuzz/`)
+## 5. Complete Verification Inventory (`26` Kani Proofs + `Loom` + `Miri` + `TLA+` + `proptest` + `fuzz/`)
 
-| Core Module | Tier | Kani (`24`) | Loom (`3`) | Exact Invariants Proved & Runtime Checks |
+| Core Module | Tier | Kani (`26`) | Loom (`3`) | Exact Invariants Proved & Runtime Checks |
 | :--- | :--- | :---: | :---: | :--- |
 | [`aligned_buffer.rs`](../crates/flashpulse-core/src/aligned_buffer.rs) | **Security / Memory** | **2** | — | Exact-layout 4096-byte aligned alloc/drop; zero-size `PageAlignedMarker` non-null/aligned sentinel; overflow rejection. + `proptest` & cross-thread `Send`/`Drop` under **Miri**. |
 | [`approval_fsm.rs`](../crates/flashpulse-core/src/approval_fsm.rs) | **Security-Critical** | **3** | **1** | Single-use `slot.take()` non-replay, 60s TTL, scope/UUID binding (`consume_approval_generic`); `guarded_format` 3× revalidation; total `sample_block_index`. + **Loom** concurrent race proof & **0/14** `cargo-mutants` misses. |
@@ -123,8 +123,9 @@ Running `cargo-mutants` (`270` mutants across the 5 security/FSM/memory core mod
 | [`worker_fsm.rs`](../crates/flashpulse-core/src/worker_fsm.rs) | **Concurrency / Integrity** | **1** | **2** | Monotonic run IDs; stale worker ID `< active` cannot finish/clobber newer run; `u64::MAX` preserves active state. + **2 Loom** interleaving proofs, 25× barrier tests, `proptest` thermal monotonicity, & **0/26** `cargo-mutants` misses. |
 | [`carving.rs`](../crates/flashpulse-core/src/carving.rs) | **Integrity / Parsing** | **3** | — | `compute_crc7 <= 0x7F`; deterministic block pattern round-trip & mismatch counter. + `proptest`, 25+ binary signatures under **Miri**, & `fuzz_carving_jpeg_exif`. |
 | [`telemetry_math.rs`](../crates/flashpulse-core/src/telemetry_math.rs) | **Defensive Resilience** | **1** | — | Total `0..=100` SMART score without `i64 -> i32` truncation. + 4 `proptest` suites (`NaN`/`±Inf` Arrhenius monotonicity, dielectric bounds, thermal saturation). |
+| [`sd_intel.rs`](../crates/flashpulse-core/src/sd_intel.rs) | **Parsing / Deduplication** | **2** | — | Zero-alloc MID lookup (`decode_manufacturer_id`, `decode_sd_manufacturer_name`, `decode_controller_intel`) never panics & returns non-empty labels; `parse_csd_hex_bytes` bounded (`bytes.len() <= raw.len() / 2`). Re-exports `compute_crc7`. |
 | [`os_traits.rs`](../crates/flashpulse-core/src/os_traits.rs) | **Cross-Layer Seam** | — | — | Trait seams isolating macOS `diskutil` XML & Linux `lsblk -J` / `findmnt` LUKS/LVM/MD/Btrfs boot topology. + 14 fault-injection mock tests, `proptest`, & `fuzz_os_topology_parsers`. |
-| [`docs/formal/FormatProtocol.tla`](formal/FormatProtocol.tla) | **System Protocol** | — | — | TLA+ spec verifying `NoWrongMediaFormatted`, `NoTokenReplay`, `SingleActiveWriter` across UI, Mutex, TTL clock & OS hot-plug events. |
+| [`docs/formal/FormatProtocol.tla`](formal/FormatProtocol.tla) | **System Protocol** | — | — | TLA+ spec checked automatically in CI via `TLC` (`tla2tools.jar v1.8.0`) verifying `NoWrongMediaFormatted`, `NoTokenReplay`, `SingleActiveWriter` across UI, Mutex, TTL clock & OS hot-plug events. |
 
 ---
 
@@ -164,4 +165,4 @@ cargo +nightly fuzz run fuzz_validators -- -max_total_time=30
 java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC -config docs/formal/FormatProtocol.cfg docs/formal/FormatProtocol.tla
 ```
 
-Next: read the **[Atomic Architecture Blueprint](atomic-architecture-blueprint.md)** for the end-to-end playbook on applying this workflow to future apps, and browse [`docs/templates/`](templates/README.md).
+Next: read the **[Secure App Playbook](secure-app-playbook.md)** (plain-language cross-app guide covering desktop and web/WASM seams), the **[Atomic Architecture Blueprint](atomic-architecture-blueprint.md)**, and browse [`docs/templates/`](templates/README.md). Automated weekly/dispatch `cargo-fuzz` and `cargo-mutants` runs live in [`.github/workflows/formal-deep.yml`](../.github/workflows/formal-deep.yml).

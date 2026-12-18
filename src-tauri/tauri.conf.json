@@ -40,6 +40,9 @@
   "bundle": {
     "active": true,
     "targets": ["app", "dmg"],
+    "category": "Utility",
+    "shortDescription": "Cross-platform removable storage diagnostics, formatting, and recovery",
+    "longDescription": "FlashPulse Drive inspects drive health, verifies removable flash integrity, optimizes exFAT cluster sizes with guarded formatting, and performs read-only file recovery across macOS and Linux.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
