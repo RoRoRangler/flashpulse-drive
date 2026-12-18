@@ -3,9 +3,12 @@
 use flashpulse_core::approval_fsm::{guarded_format, FormatRunner, MediaIdentity};
 #[cfg(any(target_os = "macos", test))]
 use plist::Dictionary;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::fs::OpenOptions;
+#[cfg(any(target_os = "macos", test))]
 use std::io::Cursor;
+#[cfg(target_os = "linux")]
+use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager};

@@ -1,6 +1,6 @@
 // SD card health inspection, thermal estimation, and OS profiler/sysfs backends.
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use super::get_smartctl_bin;
 #[cfg(target_os = "macos")]
 use super::parse_size_str;
@@ -16,8 +16,10 @@ use crate::types::{DriveHealth, DriveInterface, DriveType, SmartStatus};
 use crate::types::{SdCardMetadata, SmartAttribute};
 use crate::types::{ThermalEstimate, ThermalZone};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-use anyhow::{anyhow, Context, Result};
+use anyhow::Result;
 #[cfg(target_os = "macos")]
+use anyhow::{anyhow, Context};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use serde_json::Value;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::process::Command;

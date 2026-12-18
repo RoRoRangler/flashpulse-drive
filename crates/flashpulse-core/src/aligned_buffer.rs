@@ -230,9 +230,11 @@ mod tests {
                 prop_assert_eq!(buf.as_slice()[0], fill);
                 prop_assert_eq!(buf.as_slice()[size - 1], fill);
                 buf.as_mut_slice()[0] = fill ^ 0xFF;
-                buf.as_mut_slice()[size - 1] = fill ^ 0x55;
                 prop_assert_eq!(buf.as_slice()[0], fill ^ 0xFF);
-                prop_assert_eq!(buf.as_slice()[size - 1], fill ^ 0x55);
+                if size > 1 {
+                    buf.as_mut_slice()[size - 1] = fill ^ 0x55;
+                    prop_assert_eq!(buf.as_slice()[size - 1], fill ^ 0x55);
+                }
             }
         }
 

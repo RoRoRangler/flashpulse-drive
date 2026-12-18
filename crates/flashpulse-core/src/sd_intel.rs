@@ -156,6 +156,23 @@ pub fn decode_controller_intel(mid_hex: &str) -> SdControllerIntel {
     }
 }
 
+/// Decode a single ASCII hex nibble without allocation.
+#[inline]
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Decode two ASCII hex bytes into a single byte without allocation or panicking.
+#[inline]
+pub fn parse_hex_pair(hi: u8, lo: u8) -> Option<u8> {
+    Some((hex_nibble(hi)? << 4) | hex_nibble(lo)?)
+}
+
 /// Parse a whitespace-separated hex register dump safely without panicking on
 /// odd lengths, invalid hex digits, or non-ASCII bytes.
 pub fn parse_csd_hex_bytes(raw_hex: &str) -> (String, Vec<u8>) {
@@ -165,11 +182,7 @@ pub fn parse_csd_hex_bytes(raw_hex: &str) -> (String, Vec<u8>) {
         .as_chunks::<2>()
         .0
         .iter()
-        .filter_map(|pair| {
-            std::str::from_utf8(pair)
-                .ok()
-                .and_then(|s| u8::from_str_radix(s, 16).ok())
-        })
+        .filter_map(|&[hi, lo]| parse_hex_pair(hi, lo))
         .collect();
     (hex_str, bytes)
 }
@@ -199,19 +212,13 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(10)]
-    fn proof_parse_csd_hex_bytes_never_panics_and_bounded() {
-        let buf: [u8; 8] = kani::any();
-        for &b in &buf {
-            kani::assume(b.is_ascii());
-        }
-        let len: usize = kani::any();
-        kani::assume(len <= buf.len());
-        if let Ok(s) = std::str::from_utf8(&buf[..len]) {
-            let (hex_str, bytes) = parse_csd_hex_bytes(s);
-            assert!(hex_str.len() <= s.len());
-            assert!(bytes.len() <= s.len() / 2);
-        }
+    fn proof_parse_hex_pair_total_and_exact() {
+        let hi: u8 = kani::any();
+        let lo: u8 = kani::any();
+        let res = parse_hex_pair(hi, lo);
+        let hi_ok = hi.is_ascii_hexdigit();
+        let lo_ok = lo.is_ascii_hexdigit();
+        assert_eq!(res.is_some(), hi_ok && lo_ok);
     }
 }
 

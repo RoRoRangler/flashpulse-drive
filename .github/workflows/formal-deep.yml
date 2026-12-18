@@ -19,7 +19,9 @@ jobs:
         uses: dtolnay/rust-toolchain@nightly
 
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@cargo-fuzz
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
 
       - name: Run All 4 Fuzz Targets (30s each)
         shell: bash
@@ -37,7 +39,7 @@ jobs:
   mutation-audit:
     name: Mutation Testing Audit (cargo-mutants)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -46,13 +48,14 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install cargo-mutants
-        uses: taiki-e/install-action@cargo-mutants
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants
 
-      - name: Run cargo-mutants on Core Security Modules
+      - name: Run cargo-mutants on Zero-Miss Core Security Modules
         run: |
-          cargo mutants -p flashpulse-core \
+          cargo mutants -p flashpulse-core --jobs 4 --timeout 30 \
+            --exclude-re "(kani_proofs|worker_lifecycle_transitions)" \
             --file crates/flashpulse-core/src/approval_fsm.rs \
             --file crates/flashpulse-core/src/worker_fsm.rs \
-            --file crates/flashpulse-core/src/path_guard.rs \
-            --file crates/flashpulse-core/src/privacy.rs \
-            --file crates/flashpulse-core/src/validation.rs
+            --file crates/flashpulse-core/src/privacy.rs

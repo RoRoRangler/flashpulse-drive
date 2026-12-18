@@ -17,7 +17,7 @@ CONSTANTS
 
 VARIABLES
     clock,           \* Monotonic clock in [0..MaxTime]
-    approvalSlot,    \* "None" or [token, scope, uuid, issuedAt]
+    approvalSlot,    \* NoApproval or [token, scope, uuid, issuedAt]
     nextToken,       \* Strictly monotonic approval token counter
     usedTokens,      \* Set of tokens that have authorized a run
     replayedWrite,   \* TRUE iff an already-used token ever authorized a run
@@ -39,6 +39,7 @@ vars == <<
 Scopes == {"Quick", "Zero"}
 MediaKinds == {"TargetRemovable", "SwappedRemovable", "InternalBoot", "Absent"}
 Phases == {"Idle", "Started", "Reval1", "Auth", "Reval2", "Unmounted", "Reval3", "Writing"}
+NoApproval == [token |-> 0, scope |-> "None", uuid |-> 0, issuedAt |-> 0]
 
 ValidTargetAttached ==
     /\ mediaPresent = "TargetRemovable"
@@ -48,7 +49,7 @@ ValidTargetAttached ==
 
 Init ==
     /\ clock = 0
-    /\ approvalSlot = "None"
+    /\ approvalSlot = NoApproval
     /\ nextToken = 1
     /\ usedTokens = {}
     /\ replayedWrite = FALSE
@@ -82,8 +83,8 @@ RequestApproval(scope) ==
 (* Valid single-use confirmation: slot.take() consumes ticket atomically before validation *)
 StartFormat(scope) ==
     /\ scope \in Scopes
-    /\ approvalSlot # "None"
-    /\ approvalSlot' = "None"
+    /\ approvalSlot # NoApproval
+    /\ approvalSlot' = NoApproval
     /\ IF /\ approvalSlot.scope = scope
           /\ clock - approvalSlot.issuedAt < ApprovalTTL
           /\ ValidTargetAttached
@@ -109,8 +110,8 @@ StartFormat(scope) ==
 (* Adversarial replay of any previously used token when slot is empty or holds another ticket *)
 ReplayUsedToken(tok) ==
     /\ tok \in usedTokens
-    /\ approvalSlot' = "None"
-    /\ IF /\ approvalSlot # "None"
+    /\ approvalSlot' = NoApproval
+    /\ IF /\ approvalSlot # NoApproval
           /\ approvalSlot.token = tok
        THEN replayedWrite' = TRUE
        ELSE UNCHANGED replayedWrite
