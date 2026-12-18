@@ -84,10 +84,12 @@ Unit stress tests with `std::thread::spawn` only observe the few thread schedule
 
 ## 4. Real Bugs & Verification Lessons Caught in Practice
 
-### Three Real Code Bugs Caught Early
+### Five Real Code Bugs Caught by Tests, Fuzzing & Proofs
 1. **Silent `i64 -> i32` Wrap in Health Scoring (`telemetry_math.rs`):** `relo as i32 * 5` could overflow negative when SMART attributes spiked, *adding* points to a failing drive. Fixed cleanly: `relo.saturating_mul(5).min(40) as i32`.
 2. **Divide-by-Zero in Block Sampling (`approval_fsm.rs`):** `sample % blocks` panicked if a tiny benchmark file had `blocks == 0`. Fixed totally: `sample_block_index` returns `Option<u64>`.
 3. **`NaN` / `±Inf` Propagation in Arrhenius Retention (`telemetry_math.rs`):** Raw `f64` values from IPC could poison `.exp()` / `.powf()`. Sanitized via `.is_finite()` fallbacks and `.clamp(-40.0, 150.0)`.
+4. **Mismatched Raw Root Bypass in Deletion Policy (`path_guard.rs`, caught by `cargo-fuzz`):** `fuzz_path_guard` synthesized `raw = "/"` paired with `canonical = "/mnt/..."`, bypassing the canonical-only `PROTECTED_SYSTEM_ROOTS` check inside `validate_deletion_path_policy`. Fixed with defense-in-depth root rejection inside `validate_raw_deletion_path`.
+5. **1-Byte Boundary Overwrite in `AlignedBuffer` Proptest (`aligned_buffer.rs`, caught by macOS CI):** `prop_aligned_buffer_invariants` hit `size = 1, fill = 0`, overwriting byte `0` with `fill ^ 0x55` before asserting byte `0 == fill ^ 0xFF`. Fixed by guarding the tail-byte write with `if size > 1`.
 
 ### Blind Spots Caught by `cargo-mutants` (Deliberate Bug Injection)
 Running `cargo-mutants` (`270` mutants across the 5 security/FSM/memory core modules: `approval_fsm.rs`, `worker_fsm.rs`, `privacy.rs`, `aligned_buffer.rs`, `path_guard.rs`) immediately caught **65 surviving mutants** even though our suite already had Kani + proptest! Why?

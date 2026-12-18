@@ -319,19 +319,33 @@ pub fn check_canonical_deletion_path(
 /// Rich-error raw-path pre-check invoked before touching filesystem metadata.
 pub fn validate_raw_deletion_path(raw_path: &str) -> Result<(), String> {
     match check_raw_deletion_path(raw_path) {
-        Ok(()) => Ok(()),
-        Err(PathGuardError::Empty) => Err("Path cannot be empty".to_string()),
+        Ok(()) => {}
+        Err(PathGuardError::Empty) => return Err("Path cannot be empty".to_string()),
         Err(PathGuardError::NullByte) => {
-            Err("Security Violation: Path contains null bytes".to_string())
+            return Err("Security Violation: Path contains null bytes".to_string())
         }
         Err(PathGuardError::NotAbsolute) => {
-            Err("Security Violation: Deletion path must be absolute".to_string())
+            return Err("Security Violation: Deletion path must be absolute".to_string())
         }
         Err(PathGuardError::ParentTraversal) => {
-            Err("Security Violation: Parent directory traversal ('..') is forbidden".to_string())
+            return Err(
+                "Security Violation: Parent directory traversal ('..') is forbidden".to_string(),
+            )
         }
-        Err(_) => Err("Security Shield Blocked: Invalid deletion path".to_string()),
+        Err(_) => return Err("Security Shield Blocked: Invalid deletion path".to_string()),
     }
+
+    let trimmed = trim_trailing_slashes(raw_path.as_bytes());
+    for &protected in PROTECTED_SYSTEM_ROOTS {
+        if trimmed == protected.as_bytes() {
+            return Err(format!(
+                "Security Shield Blocked: Attempt to delete protected system root '{}'",
+                raw_path
+            ));
+        }
+    }
+
+    Ok(())
 }
 
 /// Validate both the raw deletion path and its resolved canonical path against system/home shields.
@@ -599,6 +613,11 @@ mod tests {
         assert!(validate_raw_deletion_path("/Users/demo/../etc/passwd").is_err());
         assert!(validate_raw_deletion_path("/..").is_err());
         assert!(validate_raw_deletion_path("/Users/demo/..").is_err());
+        assert!(validate_raw_deletion_path("/").is_err());
+        assert!(validate_raw_deletion_path("///").is_err());
+        assert!(validate_raw_deletion_path("/System").is_err());
+        assert!(validate_deletion_path_policy("/", "/mnt/vol/file", None).is_err());
+        assert!(validate_deletion_path_policy("/System", "/mnt/vol/file", None).is_err());
         assert!(validate_raw_deletion_path("/Users/demo/.a/ok").is_ok());
         assert!(validate_raw_deletion_path("/Users/demo/a.b/ok").is_ok());
         assert!(validate_raw_deletion_path("/Users/demo/foo.").is_ok());
