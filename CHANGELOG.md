@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## [v2026.12.3] - 2026-12-19
+
+### Added
+- **Cross-Platform Linux Release Pipeline (`.deb` & `.AppImage`):**
+  - Added Linux bundle metadata in `src-tauri/tauri.conf.json`, local packager `scripts/build-linux.sh`, and a 3-job `.github/workflows/release.yml` publishing macOS Universal `.dmg`, Linux `.deb`, and Linux `.AppImage` (`ubuntu-22.04` / glibc `2.35`) with unified `sha256sums.txt` and `toolchain-manifest.txt`.
+- **Wave B Public CI Hardening & Deep Formal Suite:**
+  - Wired `cargo-deny` and automated `TLA+` `TLC` checking (`tla2tools.jar v1.8.0` on `docs/formal/FormatProtocol.tla` — `131,051` states generated, `14,440` distinct states, `0` errors) into `.github/workflows/ci.yml`.
+  - Added `.github/workflows/formal-deep.yml` (weekly Sunday + manual `workflow_dispatch`) running all 4 `cargo-fuzz` targets (`4.12M+` smoke runs, `0` crashes) and `cargo-mutants` across `approval_fsm`, `worker_fsm`, and `privacy` (`67` tested: `62` caught, `5` unviable, `0` missed).
+- **SD Intel Deduplication & Cross-App Playbook:**
+  - Extracted zero-alloc SD MID/controller decoding and `parse_hex_pair` into `crates/flashpulse-core/src/sd_intel.rs` (re-exporting `compute_crc7`, adding 2 Kani proofs → **26/26 verified harnesses**).
+  - Published plain-language cross-app guide [`docs/secure-app-playbook.md`](docs/secure-app-playbook.md) covering both desktop/CLI and web/edge/WASM security seams.
+
+### Changed & Fixed
+- **Outer OS-Layer Modularization (`src-tauri/`):** Split all 5 largest modules along real OS/domain seams (`format_lab/`, `commands/util/`, `health/`, `commands/sd_card/`, `scanner/`) with zero Tauri IPC path changes.
+- **Security Fix (`cargo-fuzz` catch):** Hardened `validate_raw_deletion_path` in `crates/flashpulse-core/src/path_guard.rs` to reject `PROTECTED_SYSTEM_ROOTS` (e.g. `"/"`, `"///"`, `"/System"`) even when paired with a mismatched canonical path.
+- **Test & Model Fixes:** Fixed `aligned_buffer::tests::prop_aligned_buffer_invariants` 1-byte tail overwrite (`if size > 1`), fixed `FormatProtocol.tla` record-vs-string equality using `NoApproval`, and resolved Linux `#[cfg(target_os = "linux")]` imports across the split modules.
+
+---
+
 ## [v2026.12.2] - 2026-12-15
 
 ### Added
